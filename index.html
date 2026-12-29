@@ -289,8 +289,14 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
   padding:170px 440px 190px 12px;
 }
 @media (max-width:960px){ #gameWrap .floor{padding:190px 12px 46vh 12px} }
-/* header zone */
-#gameWrap .floor-head{
+/* header zone — the FLOOR's own header only. It is deliberately scoped to
+   #floorView: the side pages (Pipeline / Portfolio / Funding) reuse the
+   .floor-head class for their own headings, and an unscoped #gameWrap rule
+   out-specificied their in-flow rule, pinning those headings at top:132px
+   on top of their own content (the Dec 29 header-overlap class). Side-page
+   and detail-panel headings are in-flow, always — see the .side-rail rules
+   below. */
+#gameWrap #floorView .floor-head{
   position:absolute;top:132px;left:12px;z-index:6;max-width:min(620px,calc(var(--floor-w) - 112px));
   background:var(--panel);border:1px solid var(--line);border-radius:12px;
   padding:8px 12px;box-shadow:var(--shadow);margin:0;
@@ -298,13 +304,13 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
 }
 /* header collapses to a slim title chip once a property is selected, so it
    stops covering playable houses; tap the chip to expand it again */
-#gameWrap .floor-head.is-collapsed{
+#gameWrap #floorView .floor-head.is-collapsed{
   max-width:250px;padding:5px 10px;cursor:pointer;align-items:center;
 }
-#gameWrap .floor-head.is-collapsed h2{font-size:16px}
-#gameWrap .floor-head.is-collapsed .fname,
-#gameWrap .floor-head.is-collapsed .modeled-line{display:none}
-#gameWrap .floor-head.is-collapsed::after{
+#gameWrap #floorView .floor-head.is-collapsed h2{font-size:16px}
+#gameWrap #floorView .floor-head.is-collapsed .fname,
+#gameWrap #floorView .floor-head.is-collapsed .modeled-line{display:none}
+#gameWrap #floorView .floor-head.is-collapsed::after{
   content:"Tap to expand";font-size:10.5px;font-weight:700;color:var(--muted);
   text-transform:uppercase;letter-spacing:.05em;
 }
@@ -350,7 +356,21 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
    render() hides the detail panel whenever a side page is open and restores
    it when the view returns to the floor. */
 .side-rail .viewbox{position:relative;z-index:3;background:var(--panel);opacity:1}
-.side-rail .viewbox .floor-head{position:static;max-width:none;width:auto;margin:0 0 10px;top:auto;left:auto;z-index:auto}
+/* side-page headings render IN FLOW at the top of their page, with the page
+   content padded below them — never absolute, never overlapping content at
+   any zoom level or panel state. The !important guards the class against
+   any present or future overlay rule for the floor's own header. */
+.side-rail .viewbox{display:flex;flex-direction:column}
+.side-rail .viewbox .floor-head{
+  position:static!important;inset:auto!important;z-index:auto;
+  flex:none;width:100%;max-width:none;margin:0 0 12px;padding:0 0 10px;
+  background:transparent;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;box-shadow:none;
+}
+.side-rail .viewbox>#pipe,.side-rail .viewbox>#portBody,.side-rail .viewbox>#fundBody{flex:none;width:100%}
+/* detail-panel headings are in-flow too, and sit above every overlay layer
+   that shares the rail, so no bar can ever cover a panel heading */
+.side-rail .panel h2,.side-rail .panel h3{position:relative;z-index:2}
 #goalCard{
   background:var(--panel);border:1px solid var(--line);border-radius:12px;
   padding:12px 14px;box-shadow:var(--shadow);
@@ -373,7 +393,7 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
   #gameWrap .hud .stat{min-width:0;padding:3px 6px}
   #gameWrap .hud .stat b{font-size:14px}
   #gameWrap .hud .stat span{font-size:9px}
-  #gameWrap .floor-head{display:none}
+  #gameWrap #floorView .floor-head{display:none}
   /* mobile zoning: no right rail (the rail is a bottom sheet), so the badge
      drops below the full-width top strip and the hint sits above the sheet —
      both fully inside the viewport with a safe margin */
@@ -898,6 +918,41 @@ function genProps(nb){
   }
   /* sort by ARV so the ladder assignment (starter/colonial/estate) reads in order */
   props.sort(function(a,b){return a.arv-b.arv;});
+  /* VACANT LOT RULING (Hayden, Dec 29, 2026): "We can price a set number of
+     vacant lots but not all." Of the three Class D maps' marked vacant lots
+     (always the sorted-last template above), TWO become priced land deals —
+     Englewood and The Greater Ville — and ONE becomes scenery: West End.
+     Both conversions run AFTER the sort, off a separate seeded stream, so
+     the six housed draws above stay byte-identical and the other five lots'
+     prices and housed pencil counts on every D map are undisturbed. */
+  if(nb.id==="west-end-bham"){
+    /* SCENERY: the vacant candidate is dropped entirely. West End plays
+       with its five housed lots — the same five, at the same prices, that
+       were playable before (the vacant slot was never a housed deal) — so
+       its 3-deal goal stands exactly as achievable as it was. The dropped
+       lot's pocket position renders as unmarked ground and flat ambient
+       footprints in both the painting and the 3D floor: no pad, no marker,
+       no price tag, nothing to click. */
+    props.pop();
+  } else if(nb.id==="englewood"||nb.id==="greater-ville"){
+    /* PRICED LAND DEAL: the sorted-last lot becomes vacant land for sale.
+       Land value sits at the low end of the map's own ARV band (38–62% of
+       the band floor — raw land in a D market against improved stock),
+       drawn from its own seeded stream (seed + 7919) so it is deterministic
+       with the map seed and consumes nothing from the housed stream.
+       Asking runs 62–78% of land value, the D ask posture applied to land.
+       No repairs, no rehab need, no rent: the value math is land value
+       against price, and arv carries the land value so the offer cap, the
+       seller's net floor and buyer maxes all price off it. */
+    const lp=props[props.length-1];
+    const lrnd=seededRand(seedFor(nb.id)+7919);
+    const landValue=Math.round((nb.arv[0]*0.38+lrnd()*nb.arv[0]*0.24)/500)*500;
+    lp.isLand=true; lp.landValue=landValue; lp.arv=landValue;
+    lp.asking=Math.max(500,Math.round(landValue*(0.62+lrnd()*0.16)/500)*500);
+    lp.repair=0; lp.rehabNeed=0; lp.rentBase=0; lp.sqft=0;
+    lp.sit="Vacant lot — land sale";
+    lp.note="Raw vacant land — no house on it, so no rehab scope and no repair line. The value here is the land itself: underwrite land value against price, then assign the contract to a land buyer.";
+  }
   return props;
 }
 function noteFor(nb,sit,mot){
@@ -1008,7 +1063,7 @@ function makeProp(t,levelIdx){
     stage:"lead", contacts:0, lowballs:0, offer:null, counter:null, modelTier:"colonial",
     emd:0, hasClause:null, contractPrice:null, deadline:null, exit:null,
     scope:"mid", loan:0, interest:0, rehabCost:0, listPrice:0, rent:0, monthsHeld:0, brrrrDone:false,
-    vacant:false, deadReason:"" };
+    vacant:false, isLand:!!t.isLand, landValue:t.landValue||0, deadReason:"" };
   p.comps=[ Math.round(p.arv*0.97/500)*500, Math.round(p.arv*1.04/500)*500, Math.round(p.arv*0.88/500)*500 ];
   p.modelTier=modelTierForArv(p.arv);
   const sitLow=(t.sit||"").toLowerCase();
@@ -1017,7 +1072,10 @@ function makeProp(t,levelIdx){
     subTo:/pre-foreclosure/.test(sitLow),
     leaseOpt:/relocation|vacant/.test(sitLow)
   };
-  p.funding=null; p.pitches={}; p.channel='offmarket'; p.agentName=''; p.brokerName=''; p.coolUntil=0; p.callBonus=0; p.vcRevealed=false; p.creative=null; p.creativeIntent=null; p.fundKind="flip"; p.saleOffers=null; p.dosDueDay=null; p.dosFired=false;
+  if(p.isLand){ /* land has no mortgage to take over, no seller note to carry and nothing to lease — creative routes never attach to a vacant lot */
+    p.finTags={sellerFin:false, subTo:false, leaseOpt:false};
+  }
+  p.funding=null; p.pitches={}; p.channel='offmarket'; p.agentName=''; p.brokerName=''; p.coolUntil=0; p.callBonus=0; p.vcRevealed=false; p.creative=null; p.creativeIntent=null; p.fundKind="flip"; p.saleOffers=null; p.dosDueDay=null; p.dosFired=false; p.signDeadline=null;
   return p;
 }
 function isUnlocked(nb){
@@ -1046,14 +1104,24 @@ function startMap(mapId, fresh){
   ensurePeople();
   const templates=genProps(nb);
   S.props=templates.map(function(t){ return makeProp(t,0); });
-  [...S.props].sort((a,b)=>a.arv-b.arv).forEach((p,i)=>{ p.modelTier= i<2?"starter": i<4?"colonial":"estate"; });
+  /* model tiers rank the HOUSED stock only: a priced land lot carries no
+     house model, and ranking it by its (low) land value would shift every
+     housed lot's tier. Housed tiers come out exactly as before the ruling
+     on every map — five housed lots rank starter/starter/colonial/
+     colonial/estate, six rank with a second estate. */
+  [...S.props].filter(function(p){return !p.isLand;}).sort((a,b)=>a.arv-b.arv).forEach((p,i)=>{ p.modelTier= i<2?"starter": i<4?"colonial":"estate"; });
   S.props.forEach((p,i)=>{ p.channel=channelForIndex(i); p.agentName=AGENT_NAMES[i%AGENT_NAMES.length]; p.brokerName=BROKER_NAMES[i%BROKER_NAMES.length]; sellerPerson(p); gatePerson(p); });
-  if(nb.cls==="D"){ const vp=S.props[S.props.length-1]; vp.vacant=true; vp.stage="lead"; }
-  if(T3){ T3.idsKey=null; }
+  /* No map keeps an unpriced marketing vacant lot after the Dec 29 ruling:
+     Englewood / Greater Ville lots are priced land deals (isLand, set in
+     genProps) and West End's is scenery (dropped in genProps). The vacant
+     marketing mechanic survives only for a future D map outside the ruling. */
+  if(nb.cls==="D"&&nb.id!=="west-end-bham"&&nb.id!=="englewood"&&nb.id!=="greater-ville"){ const vp=S.props[S.props.length-1]; vp.vacant=true; vp.stage="lead"; }
+  if(T3){ T3.idsKey=null; frameCameraForMap(true); }
   S.sel=(S.props.find(function(p){return !p.vacant;})||S.props[0]).id; S.autopsy=[]; S.lessons=[];
   pushLesson("good", nb.name+" — "+CLASS_INFO[nb.cls].label, modeledOn(nb)+". "+nb.char+" Goal: "+L().goalText);
   const gw=document.getElementById("gameWrap"); if(gw) gw.classList.remove("hidden");
   const ss=document.getElementById("selectScreen"); if(ss) ss.classList.add("hidden");
+  const opsEl=document.getElementById("ops"); if(opsEl) opsEl.classList.remove("hidden");
   expandOverlays();
   render();
 }
@@ -1063,14 +1131,23 @@ function sel(){ return prop(S.sel); }
 function rentFor(p, adj){ const base=p.rentBase||Math.round(p.arv*0.0078/10)*10; return Math.round(base*(adj||1)/10)*10; }
 
 /* ================= HELPERS ================= */
+/* Paper-step signing window (days): an accepted offer must be signed within
+   this many days or the seller walks. Generous on purpose — a normal play
+   rhythm (including a full 7-day advance) fits inside it; abandonment does
+   not. No pre-existing code defined a paper window, so this is the one. */
+const SIGN_WINDOW=10;
 function pushLesson(kind,title,body){ S.lessons.unshift({kind,title,body}); if(S.lessons.length>3)S.lessons.pop(); }
 function recordBest(){ if(!S) return; if(!S.best) S.best={}; const prev=S.best[S.mapId]; if(!prev || S.cash>prev.cash) S.best[S.mapId]={cash:S.cash, deals:S.dealsClosed, day:S.day}; }
 function mao(p,scopeKey){
+  /* vacant land: no rehab scope exists to adjust value or price repairs —
+     MAO is simply 70% of land value (p.arv carries the land value) */
+  if(p.isLand) return { adjArv:p.arv, repairs:0, mao:p.arv*0.70 };
   const sc=SCOPES[scopeKey||p.scope];
   const adjArv=p.arv*sc.arvAdj;
   return { adjArv:adjArv, repairs:p.repairBase*sc.mult, mao:adjArv*0.70 - p.repairBase*sc.mult };
 }
 function buyerMax(p,b){ return Math.round((p.arv*b.factor - p.repairBase)/500)*500; }
+function bestBuyerMax(p){ if(!S||!S.buyers||!S.buyers.length) return 0; return Math.max.apply(null,S.buyers.map(function(b){ return buyerMax(p,b); })); }
 function buyerCheck(p,b){
   if(!b.zones.includes(p.zone)) return {ok:false, why:"Outside their buy box ("+b.zones.join(", ")+")."};
   if(p.rehabNeed>b.maxRehab) return {ok:false, why:"Rehab too heavy for this buyer."};
@@ -1081,7 +1158,7 @@ function buyerCheck(p,b){
 }
 function modelTierForArv(arv){ return arv<150000?"starter": arv>235000?"estate":"colonial"; }
 function qualityTier(p){
-  if(!p||p.vacant||p.stage==="dead") return 0;
+  if(!p||p.vacant||p.isLand||p.stage==="dead") return 0;
   if(p.rehabScope) return {cosmetic:2,mid:3,full:4,luxury:4}[p.rehabScope]||1;
   if(["rehab-ready","hold-ready","rehab","listed","rented"].indexOf(p.stage)>=0) return 1;
   if(p.stage==="closed"&&(p.exit==="flip"||p.exit==="hold")) return 1;
@@ -1115,7 +1192,7 @@ function bandInfo(p){
 function houseSVG(p){
   const b=bandInfo(p);
   const col={"b-lead":"#607d8b","b-contact":"#2456a6","b-ready":"#6a4fa3","b-contract":"#b98a12","b-rehab":"#c8501f","b-listed":"#8a6d1f","b-rented":"#0e6e5c","b-closed":"#3f7a3a","b-dead":"#b3372c","b-vacant":"#8496a5"}[b.cls];
-  if(p.vacant) return '<svg class="house" viewBox="0 0 74 56" aria-hidden="true"><rect x="4" y="18" width="66" height="34" rx="3" fill="#8a6b48"/><polygon points="8,24 14,24 8,32" fill="#2456a6"/><polygon points="66,24 60,24 66,32" fill="#2456a6"/><polygon points="8,44 14,44 8,52" fill="#2456a6"/><polygon points="66,44 60,44 66,52" fill="#2456a6"/></svg>';
+  if(p.vacant||p.isLand) return '<svg class="house" viewBox="0 0 74 56" aria-hidden="true"><rect x="4" y="18" width="66" height="34" rx="3" fill="#8a6b48"/><polygon points="8,24 14,24 8,32" fill="#2456a6"/><polygon points="66,24 60,24 66,32" fill="#2456a6"/><polygon points="8,44 14,44 8,52" fill="#2456a6"/><polygon points="66,44 60,44 66,52" fill="#2456a6"/></svg>';
   const icon={"lead":"?","contacting":"☎","ready":"∑","accepted":"✓","contracted":"✎","rehab":"⚒","listed":"$","rented":"⌂","closed":"✓","dead":"✕"}[p.stage]||"⌂";
   const badge='<circle cx="58" cy="12" r="9" fill="#16222e"/><text x="58" y="16" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">'+icon+'</text>';
   const tier=p.modelTier||"colonial";
@@ -1153,6 +1230,17 @@ function advanceDays(n){
       p.stage="dead"; p.deadReason="Lease option expired worthless";
       S.autopsy.push(p.addr+": lease option expired unexercised — the "+fmt(p.creative?p.creative.fee:2500)+" option fee bought control that was never used.");
       pushLesson("bad","Option expired — "+p.addr,"The lease option lapsed unexercised. Control you do not use is just a fee you donated. Options are cheap only when the exit is planned before the clock is.");
+    }
+    if(p.stage==="accepted" && p.signDeadline && S.day>p.signDeadline){
+      /* PAPER-STEP DEADLINE: accepted is not contracted. An offer left
+         unsigned past its signing window dies here — the seller walks.
+         EMD treatment follows the existing earnest-money rules: earnest
+         money only leaves your cash at signing (actSign), so an unsigned
+         walk costs no deposit — the deal itself is the cost. */
+      const sdl=p.signDeadline; p.signDeadline=null;
+      p.stage="dead"; p.deadReason="Seller walked — contract never signed";
+      S.autopsy.push(p.addr+": accepted offer sat unsigned past the day "+sdl+" signing deadline — death by unsigned paperwork. No earnest money had been posted, so no deposit was lost; the deal was the cost.");
+      pushLesson("bad","Seller walked — unsigned paper — "+p.addr,"The offer was accepted, and then the paper sat. The "+SIGN_WINDOW+"-day signing window closed on day "+sdl+" and the seller walked — an accepted offer is a promise with an expiry date, not a contract. Until both signatures land, the seller owes you nothing and the clock belongs to them. The deal died unsigned; the autopsy records it as death by unsigned paperwork.");
     }
     if(p.stage==="contracted" && p.deadline && S.day>p.deadline){
       S.cash-=0; /* EMD already out of cash */
@@ -1267,25 +1355,51 @@ function fundingRoutes(p,kind){
     if(!best) routes.push({key:"private", name:"Private Money — lender bench", ok:false, reason:"No bench lender covers Class "+cls+" right now (preferences or a closed relationship). Pitch anyway to see why.", cashNeeded:0, monthly:0, total:0, speed:"—", risk:"See the bench below."});
     else { const pts=Math.round(best.loan*best.points); const down=price-best.loan; routes.push({key:"private", name:"Private Money — bench best ("+LENDER_DEFS[best.i].name+")", ok:true, pitch:true, reason:"", cashNeeded:down+pts+1200, monthly:Math.round(best.loan*best.rate/12), total:pts+Math.round(best.loan*best.rate/12)*(kind==="flip"?4:6), speed:"Pitch, then 5–10 days", risk:"Balloon at term; a default closes that lender forever.", loan:best.loan}); }
   }
-  if(kind==="hold"){
-    if(!finOpen("conventional")){ routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, locked:true, reason:lockNote("conventional"), cashNeeded:0, monthly:0, total:0, speed:"30–45 days", risk:"Best money, slowest money. Appraisals and calendars kill hot deals."}); }
-    else if(convCount()>=4){ routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, reason:"The 4-property wall: you already carry 4 conventionally financed holds. DSCR and private money do not count against it.", cashNeeded:0, monthly:0, total:0, speed:"30–45 days", risk:"Best money, slowest money."}); }
-    else { const loan=Math.round(price*0.80); const down=price-loan; routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:S.cash>=down+1500, reason:"Needs "+fmt(down+1500)+" cash in.", cashNeeded:down+1500, monthly:Math.round(loan*0.00649), total:Math.round(loan*0.0675*0.95), speed:"30–45 days", risk:"Appraisal can come in low and shrink the loan; the seller can walk while you wait.", loan:loan}); }
-  }
+  /* FULL ROUTE STACK (financing spec): all eight routes render side by side
+     at every takedown. A route that belongs to another stage is never
+     omitted — it stays on the table, greyed, with that stage named as the
+     reason. Order is the spec order: Cash, Hard Money, Private Money bench,
+     Seller Financing, Subject-To, Lease Option, Conventional, DSCR. */
   if(p.creative && p.creative.type==="sellerfin"){
     const c=p.creative;
     if(finOpen("sellerfin")) routes.push({key:"sellerfin", name:"Seller Financing — "+(c.rate*100).toFixed(1)+"% · "+c.termMonths+"-mo balloon", ok:S.cash>=c.down+1200, reason:"Needs "+fmt(c.down+1200)+" (down + closing).", cashNeeded:c.down+1200, monthly:c.payment, total:c.payment*12, speed:"At closing — no bank", risk:"The balloon at month "+c.termMonths+" is real. Unprepared balloons kill runs.", loan:c.balance});
     else routes.push({key:"sellerfin", name:"Seller Financing", ok:false, locked:true, reason:lockNote("sellerfin"), cashNeeded:0, monthly:0, total:0, speed:"—", risk:"Balloon risk."});
+  } else if(!finOpen("sellerfin")){
+    routes.push({key:"sellerfin", name:"Seller Financing", ok:false, locked:true, reason:lockNote("sellerfin")+" When it opens, its terms are negotiated at the offer stage, not here.", cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Balloon risk."});
+  } else {
+    routes.push({key:"sellerfin", name:"Seller Financing", ok:false, reason:"Wrong stage — seller financing is negotiated at the offer stage: attach it to your offer in the underwrite step, before you present. Terms agreed there appear here as a fundable route."+(p.finTags&&p.finTags.sellerFin?"":" This seller does not fit it in any case: it takes a free-and-clear or low-balance seller willing to be the bank."), cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Balloon risk. The seller is the bank — and can foreclose like one."});
   }
   if(p.creative && p.creative.type==="subto"){
     const c=p.creative;
     if(finOpen("subto")) routes.push({key:"subto", name:"Subject-To — take over their "+(c.rate*100).toFixed(2)+"% note", ok:S.cash>=price-c.balance+3000, reason:"Needs "+fmt(price-c.balance+3000)+" (equity gap + fees).", cashNeeded:price-c.balance+3000, monthly:c.payment, total:c.payment*12, speed:"At closing", risk:"Due-on-sale: their lender can call the note. Missed payments damage reputation double.", loan:c.balance});
     else routes.push({key:"subto", name:"Subject-To", ok:false, locked:true, reason:lockNote("subto"), cashNeeded:0, monthly:0, total:0, speed:"—", risk:"Due-on-sale risk."});
+  } else if(!finOpen("subto")){
+    routes.push({key:"subto", name:"Subject-To", ok:false, locked:true, reason:lockNote("subto")+" When it opens, it is agreed at the offer stage, not here.", cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Due-on-sale risk."});
+  } else {
+    routes.push({key:"subto", name:"Subject-To", ok:false, reason:"Wrong stage — subject-to is negotiated at the offer stage: attach it to your offer in the underwrite step, before you present. The seller's existing note stays in place; nothing here can create that agreement after signing."+(p.finTags&&p.finTags.subTo?"":" This seller does not fit it in any case: it takes a low-equity or pre-foreclosure situation where the payment is the problem."), cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Due-on-sale: their lender can call the note. Missed payments damage reputation double."});
   }
   if(p.creative && p.creative.type==="leaseopt"){
     const c=p.creative;
     if(finOpen("leaseopt")) routes.push({key:"leaseopt", name:"Lease Option — control, don't buy ("+fmt(c.fee)+" fee)", ok:S.cash>=c.fee, reason:"Needs the "+fmt(c.fee)+" option fee.", cashNeeded:c.fee, monthly:c.credit, total:c.fee, speed:"At signing", risk:"Expires worthless if unexercised. The fee is gone either way.", loan:0});
     else routes.push({key:"leaseopt", name:"Lease Option", ok:false, locked:true, reason:lockNote("leaseopt"), cashNeeded:0, monthly:0, total:0, speed:"—", risk:"Expiry risk."});
+  } else if(!finOpen("leaseopt")){
+    routes.push({key:"leaseopt", name:"Lease Option", ok:false, locked:true, reason:lockNote("leaseopt")+" When it opens, it is negotiated at the offer stage, not here.", cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Expiry risk."});
+  } else {
+    routes.push({key:"leaseopt", name:"Lease Option", ok:false, reason:"Wrong stage — a lease option is negotiated at the offer stage: attach it to your offer in the underwrite step, before you present. Once papered it appears here as control you can assign or exercise — it is never a takedown loan."+(p.finTags&&p.finTags.leaseOpt?"":" This seller does not fit it in any case: it takes relocation or vacancy pressure, a seller who will trade control for time."), cashNeeded:0, monthly:0, total:0, speed:"Offer stage", risk:"Expires worthless if unexercised. The fee is gone either way."});
+  }
+  if(kind==="hold"){
+    if(!finOpen("conventional")){ routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, locked:true, reason:lockNote("conventional"), cashNeeded:0, monthly:0, total:0, speed:"30–45 days", risk:"Best money, slowest money. Appraisals and calendars kill hot deals."}); }
+    else if(convCount()>=4){ routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, reason:"Property count — the 4-property wall: you already carry 4 conventionally financed holds. DSCR and private money do not count against it.", cashNeeded:0, monthly:0, total:0, speed:"30–45 days", risk:"Best money, slowest money."}); }
+    else { const loan=Math.round(price*0.80); const down=price-loan; routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:S.cash>=down+1500, reason:"Cash — needs "+fmt(down+1500)+" cash in; you have "+fmt(S.cash)+".", cashNeeded:down+1500, monthly:Math.round(loan*0.00649), total:Math.round(loan*0.0675*0.95), speed:"30–45 days", risk:"Appraisal can come in low and shrink the loan; the seller can walk while you wait.", loan:loan}); }
+  } else if(!finOpen("conventional")){
+    routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, locked:true, reason:lockNote("conventional")+" It is also hold money: it prices under Fund a Hold, not on a flip takedown.", cashNeeded:0, monthly:0, total:0, speed:"Hold step · 30–45 days", risk:"Best money, slowest money. Appraisals and calendars kill hot deals."});
+  } else {
+    routes.push({key:"conventional", name:"Conventional — bank loan, ~6.75%, 30 yr", ok:false, reason:"Wrong stage for this takedown — conventional is 30–45-day hold money with a bank calendar. Switch to Fund a Hold to price it; on a flip, the closing deadline dies before the bank funds.", cashNeeded:0, monthly:0, total:0, speed:"Hold step · 30–45 days", risk:"Best money, slowest money. Appraisals and calendars kill hot deals."});
+  }
+  if(!finOpen("dscr")){
+    routes.push({key:"dscr", name:"DSCR — rent-ratio refi loan", ok:false, locked:true, reason:lockNote("dscr")+" Even unlocked, DSCR lives at the hold/refi step, not at takedown.", cashNeeded:0, monthly:0, total:0, speed:"Refi step", risk:"Sized by the rent-to-PITI ratio — thin rent, thin loan."});
+  } else {
+    routes.push({key:"dscr", name:"DSCR — rent-ratio refi loan", ok:false, reason:"Wrong stage — DSCR belongs to the hold/refi step: it is underwritten on a rented hold's rent-to-PITI ratio after the first month of rent, and it opens as the refinance in the rented panel. No rent history exists at takedown, so there is nothing to underwrite here.", cashNeeded:0, monthly:0, total:0, speed:"Refi step", risk:"Sized by the rent-to-PITI ratio — thin rent, thin loan."});
   }
   return routes;
 }
@@ -1420,7 +1534,16 @@ function actContact(id){
 function actOffer(id){
   const p=prop(id); const inp=$("#offerInput"); if(!inp) return;
   const offer=Math.round(Number(inp.value)||0);
-  if(offer<=0) return;
+  if(offer<=0){ pushLesson("bad","No offer to present — "+p.addr,"The offer field is empty. Type a whole-dollar amount — the panel shows the seller's net math, the buyer ceiling, and the value cap live as you type."); render(); return; }
+  /* VALUE CAP: no buyer or lender can fund past value. An offer above ARV
+     cannot assign (buyers price off ARV minus repairs), cannot appraise
+     (lenders lend against value), and cannot close — so it is refused
+     before it is ever presented: no day passes, no rapport moves, the
+     seller never sees it. */
+  if(offer>p.arv){
+    pushLesson("bad","Offer refused — above value — "+p.addr,"Your "+fmt(offer)+" offer sits above this property's "+(p.isLand?"land value":"ARV")+" of "+fmt(p.arv)+", and it was never presented. No buyer or lender can fund past value: your buyers price off "+(p.isLand?"land value":"ARV minus repairs")+", and every lender lends against appraised value, so a contract written above "+(p.isLand?"land value":"ARV")+" cannot assign, cannot appraise, and cannot close. Re-price at or under "+(p.isLand?"land value":"ARV")+" — your MAO is "+fmt(mao(p).mao)+", and the best buyer max on this map is "+fmt(bestBuyerMax(p))+" — and present that instead.");
+    render(); return;
+  }
   const gpO=gatePerson(p); const coolO=Math.max(p.coolUntil||0, gpO.coolUntil||0);
   if(coolO>S.day){ pushLesson("bad","Agent is not presenting your offers — "+p.addr,"Access is cut for "+(coolO-S.day)+" more days after patience burned to zero. No offer travels through this channel until day "+coolO+"."); render(); return; }
   advanceDays(1); p.offer=offer;
@@ -1465,13 +1588,21 @@ function actOffer(id){
      professional offer that almost nets the floor beats a sloppy one that does. */
   const agentAdvocacy = p.channel==="agent" && gpO.rapport>=60 && netOffer>=Math.round(reqNet*0.97) && netOffer<reqNet;
   S._advocacy=agentAdvocacy;
+  /* ASSIGNABILITY WARNING: at or under ARV the offer may still be presented,
+     but above the best buyer max no buyer on the list can take it — the
+     panel warns about this live before presenting; if it is presented and
+     accepted anyway, the warning follows the deal into the record. */
+  const bbm=bestBuyerMax(p);
+  const overMaxSentence = offer>bbm ? " Warning: "+fmt(offer)+" is above the best buyer max on this map ("+fmt(bbm)+") — this deal cannot assign at that price. If you paper it, your exits are fund it yourself (flip or hold) or lose the earnest money." : "";
   if(netOffer>=reqNet||agentAdvocacy){
     p.stage="accepted"; p.contractPrice=offer;
+    p.signDeadline=S.day+SIGN_WINDOW;
+    if(offer>bbm) S.autopsy.push(p.addr+": offered "+fmt(offer)+", above the best buyer max of "+fmt(bbm)+" — the offer panel warned the deal cannot assign at that price, and it was presented anyway.");
     if(p.creativeIntent==="sellerfin"){ const rate=p.mot>=7?0.05:0.065; const bal=Math.round(offer*0.90/500)*500; p.creative={type:"sellerfin", down:offer-bal, rate:rate, termMonths:60, balance:bal, payment:Math.round(bal*rate/12)}; pushLesson("good","Seller financing negotiated — "+p.addr,"The seller agreed to be the bank: "+fmt(offer-bal)+" down, a "+fmt(bal)+" note at "+(rate*100).toFixed(1)+"%, "+fmt(Math.round(bal*rate/12))+"/mo interest, balloon at month 60. It will appear as a route in the funding panel when you paper the contract. Real deals need real paperwork and a real attorney — this is practice."); }
     else if(p.creativeIntent==="subto"){ const bal=Math.round(offer*0.82/500)*500; p.creative={type:"subto", balance:bal, rate:0.0475, payment:Math.round(bal*0.0053)}; pushLesson("good","Subject-to agreed — "+p.addr,"The seller's existing note (about "+fmt(bal)+" at 4.75%, "+fmt(Math.round(bal*0.0053))+"/mo) stays in place and you take over the payments. It will appear as a route in the funding panel. The due-on-sale clause is the named risk — their lender can call this note."); }
     else if(p.creativeIntent==="leaseopt"){ p.creative={type:"leaseopt", fee:2500, credit:200, strike:offer}; pushLesson("good","Lease option agreed — "+p.addr,"$2,500 option fee controls the property at a "+fmt(offer)+" strike, with $200/mo of rent credited toward the price. It will appear as a route in the funding panel: control without owning, assignable, and worthless if it expires unexercised."); }
-    if(offer>m.mao) { S.autopsy.push(p.addr+": offered "+fmt(offer)+", above the "+fmt(m.mao)+" MAO. The math warned you and you paid anyway."); pushLesson("bad","Accepted — but you overpaid","Your offer of "+fmt(offer)+" beat the seller's floor, and it also beat your MAO of "+fmt(m.mao)+". MAO exists so the buyer's discount and your fee survive. This deal now has to be rescued by the exit, not the entry."); }
-    else pushLesson("good","Offer accepted — "+p.addr, fmt(offer)+" is inside your MAO of "+fmt(m.mao)+"."+netSentence+(chRate>0?" You paid "+fmt(offer)+" gross so the seller could net "+fmt(netOffer)+" — through this channel the same net costs more gross than it would at 0%, and that difference came out of your side of the table.":"")+((S&&S._advocacy)?" Agent advocacy: "+gpO.name+" pushed this through on your rapport — the net was within 3% of the seller's required net and your professional track record closed the gap.":"")+" That is what disciplined underwriting buys you: room for a fee and room for the buyer. Now paper it correctly.");
+    if(offer>m.mao) { S.autopsy.push(p.addr+": offered "+fmt(offer)+", above the "+fmt(m.mao)+" MAO. The math warned you and you paid anyway."); pushLesson("bad","Accepted — but you overpaid","Your offer of "+fmt(offer)+" beat the seller's floor, and it also beat your MAO of "+fmt(m.mao)+". MAO exists so the buyer's discount and your fee survive. This deal now has to be rescued by the exit, not the entry."+overMaxSentence); }
+    else pushLesson("good","Offer accepted — "+p.addr, fmt(offer)+" is inside your MAO of "+fmt(m.mao)+"."+netSentence+(chRate>0?" You paid "+fmt(offer)+" gross so the seller could net "+fmt(netOffer)+" — through this channel the same net costs more gross than it would at 0%, and that difference came out of your side of the table.":"")+((S&&S._advocacy)?" Agent advocacy: "+gpO.name+" pushed this through on your rapport — the net was within 3% of the seller's required net and your professional track record closed the gap.":"")+" That is what disciplined underwriting buys you: room for a fee and room for the buyer. Now paper it correctly."+overMaxSentence);
   } else {
     p.lowballs++; p.counter=grossNeeded+Math.round(Math.random()*1500/500)*500;
     if(p.lowballs>=3 && p.mot<=4){
@@ -1489,7 +1620,7 @@ function actSign(id){
   if(p.hasClause===null){ pushLesson("bad","Pick the paperwork first","Choose an earnest money amount and decide on the assignment clause before signing. The clause choice is the whole ballgame for wholesaling."); render(); return; }
   if(S.cash<p.emd){ pushLesson("bad","Not enough cash for that EMD","You have "+fmt(S.cash)+" and that earnest money is "+fmt(p.emd)+". Pick a smaller deposit or free up cash first."); render(); return; }
   spend(p.emd); advanceDays(1);
-  p.stage="contracted"; p.deadline=S.day+30;
+  p.stage="contracted"; p.deadline=S.day+30; p.signDeadline=null;
   if(!p.hasClause){
     S.autopsy.push(p.addr+": signed without an assignment clause, then had to take the deal down or lose it.");
     pushLesson("bad","Signed — with no assignment clause","This contract cannot be assigned. Wholesaling this deal is now legally blocked in the game, exactly as a missing 'and/or assigns' clause blocks it in real life. Your exits are flip, hold, or lose the "+fmt(p.emd)+".");
@@ -1765,7 +1896,10 @@ function buildPocketLayer(){
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(pw.w,pw.h), new THREE.MeshStandardMaterial({map:drawPocketTexture(nb), roughness:1}));
   ground.rotation.x=-Math.PI/2; ground.position.set(0,0,0); ground.receiveShadow=true; grp.add(ground);
   if(T3.staticMats) T3.staticMats.ground=ground.material;
-  for(let i=0;i<6;i++){
+  /* one lot pad per playable property — West End has five after the ruling,
+     so its scenery parcel gets no pad and stays unmarked ground */
+  const padN=(S&&S.props&&S.props.length)?S.props.length:6;
+  for(let i=0;i<padN;i++){
     const pos=lotPos(i);
     const pad=new THREE.Mesh(new THREE.BoxGeometry(10.2*MODEL_FIT,0.16,8.6*MODEL_FIT), T3.staticMats.lot);
     pad.position.set(pos.x,0.08,pos.z); pad.rotation.y=(pos.rot||0)*Math.PI/180; pad.receiveShadow=true; grp.add(pad);
@@ -1919,7 +2053,17 @@ function sync3D(){
     const p=prop(g.userData.propId); if(!p) return; const u=g.userData;
     const hex=bandHex(p); const isDead=p.stage==="dead", isClosed=p.stage==="closed";
     const qt=qualityTier(p);
-    if(p.vacant){
+    if(p.isLand){
+      /* priced land deal: the dirt patch and corner flags stay — there is
+         no house — but unlike an unpriced vacant lot this parcel IS a deal,
+         so its stage marker pin shows and tracks the pipeline like any
+         other property's, and the dirt stays clickable */
+      u.houseParts.visible=false; u.marker.visible=true; u.scaffold.visible=false; u.sign.visible=false; u.dirt.visible=true;
+      u.stars.forEach(function(st){ st.visible=false; });
+      const iconL=stageIcon(p);
+      if(u._icon!==iconL||u._hex!==hex){ u._icon=iconL; u._hex=hex; const oldT=u.marker.material.map; u.marker.material.map=markerTexture(iconL,hex); u.marker.material.needsUpdate=true; if(oldT) oldT.dispose(); }
+    }
+    else if(p.vacant){
       /* empty lot: dirt patch + blue corner flags, no house, no sign, no stars */
       u.houseParts.visible=false; u.marker.visible=false; u.scaffold.visible=false; u.sign.visible=false; u.dirt.visible=true;
       u.stars.forEach(function(st){ st.visible=false; });
@@ -1963,7 +2107,60 @@ function applyTheme3D(){
   if(T3.staticMats){ T3.staticMats.lot.color.set(dark?0x2a4234:0x8fbf74); T3.staticMats.walk.color.set(dark?0x4a5a6c:0xc9d2d9); if(T3.pocketGroup&&S&&S.mapObj) buildPocketLayer(); /* ground is a pocket texture — repaint it in the new palette */ }
   if(T3.lights3d) T3.lights3d.forEach(function(l){ if(l.userData.bulbMat){ l.userData.bulbMat.emissive.set(dark?0xffc36b:0x554411); l.userData.bulbMat.emissiveIntensity=dark?1.5:0.25; } });
 }
-function resetView3D(){ if(!T3) return; T3.targetTheta=0; T3.targetPhi=0.92; T3.targetRadius=27; T3.targetPos.set(0,0,2.8); }
+/* DEFAULT CAMERA FRAMING (per map, from the map's own lot data): the six
+   playable lots are placed from real pocket geometry (lotPos), and their
+   spread differs per map — a single fixed target/radius left Oak Park,
+   Ferguson, Englewood and West End opening on empty floor. The default
+   frame is therefore computed from the lots themselves: target on their
+   centroid (biased so the lots land in the floor area the overlays leave
+   uncovered — right of screen is the side rail on desktop, the bottom is
+   the control strip + ops bar), radius from their spread, the viewport
+   aspect, and the uncovered fraction of the frame. Orbit controls, zoom
+   limits and the floor layout are untouched — this only sets where the
+   camera starts and what Reset View returns to. */
+function frameCameraForMap(snap){
+  if(!T3) return;
+  if(!S||!S.mapObj){ T3.targetTheta=0; T3.targetPhi=0.92; T3.targetRadius=27; T3.targetPos.set(0,0,2.8); if(snap){ T3.theta=0; T3.phi=0.92; T3.radius=27; T3.camPos.set(0,0,2.8); } return; }
+  let cx=0,cz=0,mnx=1e9,mxx=-1e9,mnz=1e9,mxz=-1e9;
+  const lotN=(S&&S.props&&S.props.length)?S.props.length:6;
+  for(let i=0;i<lotN;i++){ const lp=lotPos(i); cx+=lp.x; cz+=lp.z; if(lp.x<mnx)mnx=lp.x; if(lp.x>mxx)mxx=lp.x; if(lp.z<mnz)mnz=lp.z; if(lp.z>mxz)mxz=lp.z; }
+  cx/=lotN; cz/=lotN;
+  const spreadX=mxx-mnx, spreadZ=mxz-mnz;
+  const cont=document.getElementById("floor3dCanvas");
+  const cw=(cont&&cont.clientWidth)||window.innerWidth||1280, chh=(cont&&cont.clientHeight)||window.innerHeight||800;
+  const aspect=Math.max(0.45,cw/chh);
+  const tanF=Math.tan(22*Math.PI/180); /* half the 44° vertical FOV */
+  const wide=window.innerWidth>960;
+  /* The frame the overlays leave uncovered, in NDC: on desktop the side
+     rail (~442px incl. margins) caps the right edge and the top strip /
+     bottom bars cap the height; on phones there is no side rail, but the
+     bottom sheet covers the lower floor. */
+  const railB=wide? (1-2*442/Math.max(900,window.innerWidth)) : 0.97;
+  const edgeB=0.97, topB=wide?0.80:0.92, botB=wide?-0.70:0.02;
+  const depthProj=0.606; /* ground depth projected on screen at phi 0.92 */
+  /* radius: the smallest zoom (inside the game's own 14–44 orbit limits)
+     that can hold the lot spread inside the uncovered frame on both axes.
+     The 1.22 factor is perspective headroom: lots nearer than the target
+     sit closer to the camera than the target depth the linear estimate
+     uses, so their screen positions run proportionally larger. */
+  const needRx=spreadX/((railB+edgeB)*tanF*aspect)*1.22;
+  const needRy=spreadZ*depthProj/((topB-botB)*tanF)*1.22;
+  const r=clamp(Math.max(needRx,needRy,25),25,44);
+  /* target: solve the interval that keeps every lot inside the uncovered
+     frame on each axis and center the cluster in it; where the spread is
+     physically wider than the uncovered frame at max zoom, fall back to
+     the centroid so the spill is symmetric and minimal */
+  const W2=r*tanF*aspect; /* half the visible width, in world units */
+  const loX=mxx-railB*W2, hiX=mnx+edgeB*W2;
+  let tx=(loX<=hiX)? (loX+hiX)/2 : cx;
+  const H2=r*tanF/depthProj; /* world depth per unit of NDC height */
+  const loZ=mxz+botB*H2, hiZ=mnz+topB*H2;
+  let tz=(loZ<=hiZ)? (loZ+hiZ)/2 : cz;
+  T3.targetTheta=0; T3.targetPhi=0.92; T3.targetRadius=r;
+  T3.targetPos.set(clamp(tx,-14,14),0,clamp(tz,-8,16));
+  if(snap){ T3.theta=0; T3.phi=0.92; T3.radius=r; T3.camPos.copy(T3.targetPos); }
+}
+function resetView3D(){ frameCameraForMap(false); }
 function init3D(){
   if(typeof THREE==="undefined") return false;
   const container=document.getElementById("floor3dCanvas"); if(!container) return false;
@@ -2261,9 +2458,11 @@ function render(){
     const qt=qualityTier(p);
     const stars=qt>0? "<div class='lawnstars' role='img' aria-label='Quality "+qt+" of 4 stars'>"+("★".repeat(qt))+"<span class='dim'>"+("★".repeat(4-qt))+"</span></div>" : "";
     const saleTag=p.stage==="listed"? "<div><span class='saletag'>FOR SALE · "+fmt(p.listPrice)+"</span></div>" : "";
-    return "<div class='lot"+(S.sel===p.id?" sel":"")+(p.vacant?" vacantlot":"")+"' data-id='"+p.id+"' role='button' tabindex='0' aria-label='"+p.addr+"'>"
+    return "<div class='lot"+(S.sel===p.id?" sel":"")+((p.vacant||p.isLand)?" vacantlot":"")+"' data-id='"+p.id+"' role='button' tabindex='0' aria-label='"+p.addr+"'>"
       +houseSVG(p)
       +(p.vacant? "<div class='dirtflags' aria-hidden='true'>⚑&nbsp;&nbsp;⚑</div><div class='vacant'>Vacant lot — dirt &amp; flags</div><div class='addr'>"+p.addr+"</div>"
+        : p.isLand? "<div class='dirtflags' aria-hidden='true'>⚑&nbsp;&nbsp;⚑</div><div class='addr'>"+p.addr+"</div><div class='zone'>"+p.zone+" · Vacant land — for sale</div><div>"+channelBadge(p)+"</div>"
+          +"<span class='band "+b.cls+"'>"+b.txt+"</span><div class='keynum'>"+keyNum(p)+"</div>"
         : "<div class='addr'>"+p.addr+"</div><div class='zone'>"+p.zone+" · "+p.sit+"</div><div>"+channelBadge(p)+"</div>"
           +"<span class='band "+b.cls+"'>"+b.txt+"</span><div class='keynum'>"+keyNum(p)+"</div>"+stars+saleTag)
       +"</div>";
@@ -2301,11 +2500,11 @@ function hudStat(v,l,cls){ return "<div class='stat "+cls+"'><b>"+v+"</b><span>"
 /* overlay zoning: selecting a property collapses the header + goal cards so
    they stop covering playable houses; tapping either card expands them again */
 function collapseOverlays(){
-  const fh=document.querySelector("#gameWrap .floor-head"); if(fh) fh.classList.add("is-collapsed");
+  const fh=document.querySelector("#floorView .floor-head"); if(fh) fh.classList.add("is-collapsed");
   const gc=document.getElementById("goalCard"); if(gc) gc.classList.add("is-collapsed");
 }
 function expandOverlays(){
-  const fh=document.querySelector("#gameWrap .floor-head"); if(fh) fh.classList.remove("is-collapsed");
+  const fh=document.querySelector("#floorView .floor-head"); if(fh) fh.classList.remove("is-collapsed");
   const gc=document.getElementById("goalCard"); if(gc) gc.classList.remove("is-collapsed");
 }
 function selectProp(id,ev){
@@ -2316,7 +2515,7 @@ function selectProp(id,ev){
     +"<h3>"+p.addr+"</h3>"
     +(p.vacant? "<p class='small'>Vacant lot. Run marketing ($300, 2 days) to put a new lead here.</p>"
       : "<p class='small' style='margin:2px 0'><b>"+b.txt+"</b> · "+p.zone+" · "+p.sit+"</p>"
-        +"<dl class='kv'><dt>Asking</dt><dd>"+fmt(p.asking)+"</dd><dt>ARV</dt><dd>"+fmt(p.arv)+"</dd>"
+        +"<dl class='kv'><dt>Asking</dt><dd>"+fmt(p.asking)+"</dd><dt>"+(p.isLand?"Land value":"ARV")+"</dt><dd>"+fmt(p.arv)+"</dd>"
         +(p.contractPrice?"<dt>Contract</dt><dd>"+fmt(p.contractPrice)+"</dd>":"")
         +(p.stage==="rented"?"<dt>Rent</dt><dd>"+fmt(p.rent)+"/mo</dd>":"")+"</dl>"
         +"<p class='small muted'>"+p.note+"</p>")
@@ -2375,13 +2574,32 @@ function renderPortfolio(){
   document.querySelectorAll("[data-brrr]").forEach(b=>b.onclick=()=>actBRRRR(Number(b.dataset.brrr)));
   document.querySelectorAll("[data-sellhold]").forEach(b=>b.onclick=()=>actSellHold(Number(b.dataset.sellhold)));
 }
+function routeStackSummaryHTML(){
+  /* The standalone Funding page summarizes the FULL route stack — all eight
+     routes, where each is negotiated, and its live state for this player —
+     not only the obligations and the bench. */
+  const t=finTier(), cc=convCount();
+  const rows=[
+    ["Cash","Takedown step","Open — you hold "+fmt(S.cash)+". Any takedown can be bought outright if the cash covers the contract price."],
+    ["Hard Money","Takedown step","Open — 12%, 2 points, interest-only, always available at the funding panel. Speed is what it sells; the balloon is what it costs."],
+    ["Private Money — lender bench","Takedown step, by pitch",""+(finOpen("private")?"Open — pitch the bench in any funding panel; terms move with your reputation and payoff history.":lockNote("private"))],
+    ["Seller Financing","Offer stage",""+(finOpen("sellerfin")?"Open — negotiated inside your offer when the seller fits it (free-and-clear or low-balance, unhurried). The agreed note then funds at the takedown step.":lockNote("sellerfin")+" When it opens, its terms are negotiated at the offer stage.")],
+    ["Subject-To","Offer stage",""+(finOpen("subto")?"Open — negotiated inside your offer when the seller fits it (low-equity or pre-foreclosure). You take over their existing payment; the due-on-sale clause is the named risk.":lockNote("subto")+" When it opens, it is agreed at the offer stage.")],
+    ["Lease Option","Offer stage",""+(finOpen("leaseopt")?"Open — negotiated inside your offer when the seller fits it (relocation or vacancy pressure). Control without owning: assign the option or exercise it, before it expires.":lockNote("leaseopt")+" When it opens, it is negotiated at the offer stage.")],
+    ["Conventional","Hold takedown step",""+(finOpen("conventional")?("Open for holds — ~6.75%, 30-year bank money, 30–45 days to close. Property count: you carry "+cc+" of the 4 conventionally financed holds the wall allows."):(lockNote("conventional")+" It is hold money: priced under Fund a Hold."))],
+    ["DSCR","Hold / refi step",""+(finOpen("dscr")?"Open at the refi step — underwritten on a rented hold's rent-to-PITI ratio after the first month of rent, in the rented panel. It never funds a takedown: there is no rent to underwrite yet.":lockNote("dscr")+" Even unlocked, it lives at the hold/refi step, not at takedown.")]
+  ];
+  return "<h3 class='cond' style='font-size:19px;margin:16px 0 4px'>The Full Route Stack — all eight routes</h3>"
+    +"<p class='small muted'>Every way a deal gets funded in this game, where it is negotiated, and what state it is in for you right now. At any takedown, the funding panel shows this same stack side by side for that deal, with unavailable routes greyed and their reasons named.</p>"
+    +"<div class='stack'>"+rows.map(function(r){ return "<div class='lender'><b>"+r[0]+"</b> — <span class='terms'>"+r[1]+"</span><br><span class='terms'>"+r[2]+"</span></div>"; }).join("")+"</div>";
+}
 function renderFunding(){
   const body=$("#fundBody"); if(!body) return;
   const active=S.props.filter(function(p){ return p.funding&&p.funding.family!=="Cash"&&p.stage!=="closed"&&p.stage!=="dead"; });
   const fm=$("#fundMeta"); if(fm) fm.textContent="Financing Level "+finTier()+" · Credit "+(S.credit||680)+" · "+active.length+" active obligation(s)";
-  let h="<p class='small muted'>Every loan you carry, on one page: who holds it, what it costs a month, when it balloons, and whether you have been paying like it matters. Financing Level "+finTier()+" of 3 — complete maps to unlock more of the stack. The play-test toggle on the select screen opens everything (sandbox).</p>";
+  let h="<p class='small muted'>Every loan you carry, on one page: who holds it, what it costs a month, when it balloons, and whether you have been paying like it matters. This page also carries the full route stack — all eight ways a deal gets funded here: cash, hard money, the private money bench, seller financing, subject-to, lease options, conventional bank loans, and DSCR refinance loans — where each one is negotiated, and what state it is in for you right now. Financing Level "+finTier()+" of 3 — complete maps to unlock more of the stack. The play-test toggle on the select screen opens everything (sandbox).</p>";
   h+="<div class='fin-guard'>Real deals need real paperwork and a real attorney. This is practice.</div>";
-  if(!active.length){ h+="<p class='muted'>No active obligations. Fund a takedown — hard money, private money, seller financing, subject-to, conventional, or a refi — and it lands here with its balloon date attached.</p>"; }
+  if(!active.length){ h+="<p class='muted'>No active obligations. Fund a takedown — cash, hard money, private money, seller financing, subject-to, a lease option, a conventional hold loan, or a DSCR refinance — and it lands here with its balloon date attached.</p>"; }
   else {
     h+="<table class='port'><thead><tr><th>Property</th><th>Counterparty</th><th class='num'>Balance</th><th class='num'>Rate</th><th class='num'>Monthly</th><th>Term left</th><th>Balloon</th><th>Payoff history</th></tr></thead><tbody>"
     +active.map(function(p){ const f=p.funding;
@@ -2397,6 +2615,7 @@ function renderFunding(){
       +"<td data-l='History'>"+f.paymentsMade+" on time · "+f.missed+" missed"+(p.dosDueDay?"<br><b style='color:var(--red)'>Due-on-sale cure by day "+p.dosDueDay+"</b>":"")+"</td></tr>"; }).join("")
     +"</tbody></table>";
   }
+  h+=routeStackSummaryHTML();
   h+="<h3 class='cond' style='font-size:19px;margin:16px 0 4px'>Private Money Bench</h3>"
     +"<p class='small muted'>Archetype lenders, simulated. Terms improve with on-time payoffs, capital refills as loans season and pay off, and a default closes a lender permanently.</p>"
     +LENDER_DEFS.map(function(d,i){ const st=S.lenders[i];
@@ -2428,7 +2647,7 @@ function fundingPanelHTML(p){
   let h="<h3>Funding panel — "+(kind==="flip"?"fund the flip":"fund the hold")+"</h3>"
     +"<div class='fin-guard'>Real deals need real paperwork and a real attorney. This is practice.</div>"
     +"<div class='pills fin-kind'><button data-fundkind='flip' class='"+(kind==="flip"?"on":"")+"'>Fund a Flip</button><button data-fundkind='hold' class='"+(kind==="hold"?"on":"")+"'>Fund a Hold</button></div>"
-    +"<p class='small'>Every route this deal qualifies for, side by side. Financing Level "+finTier()+" of 3"+(S.unlockAll?" · sandbox: all routes open":"")+" · Credit "+(S.credit||680)+" · Contract "+fmt(p.contractPrice)+".</p>"
+    +"<p class='small'>All eight routes in the stack, side by side — the full table, every time. Available routes show their terms; a route you cannot use stays on the table, greyed, with the specific reason (wrong stage, financing level, cash, or property count), so a route you cannot see never becomes a plan you cannot make. Financing Level "+finTier()+" of 3"+(S.unlockAll?" · sandbox: all routes open":"")+" · Credit "+(S.credit||680)+" · Contract "+fmt(p.contractPrice)+".</p>"
     +"<table class='fin'><thead><tr><th>Route</th><th class='num'>Cash needed</th><th class='num'>Monthly</th><th class='num'>Est. cost of money</th><th>Speed</th><th>Named risk</th><th></th></tr></thead><tbody>"
     +routes.map(function(r){
       const act=r.pitch? "<span class='small muted'>Pitch the bench below</span>"
@@ -2471,11 +2690,13 @@ function renderPanel(){
     el.innerHTML=h+lessonsHTML(); bindPanel(p); return;
   }
   h+="<p><b>"+p.sit+"</b> — Seller: "+p.seller+".<br><span class='muted'>"+p.note+"</span></p>"+personCardHTML(p)
-    +"<dl class='kv'><dt>Asking price</dt><dd>"+fmt(p.asking)+"</dd><dt>ARV (after repair value)</dt><dd>"+fmt(p.arv)+"</dd>"
+    +"<dl class='kv'><dt>Asking price</dt><dd>"+fmt(p.asking)+"</dd>"
+    +(p.isLand?"<dt>Land value</dt><dd>"+fmt(p.landValue||p.arv)+"</dd>":"<dt>ARV (after repair value)</dt><dd>"+fmt(p.arv)+"</dd>")
     +(p.sqft?"<dt>Size / basis</dt><dd>~"+p.sqft.toLocaleString("en-US")+" sqft · ARV at "+fmt(S.mapObj.ppsf)+"/sqft (sourced basis)</dd>":"")
-    +"<dt>Repair estimate (mid scope)</dt><dd>"+fmt(p.repairBase)+"</dd>"
+    +(p.isLand?"":"<dt>Repair estimate (mid scope)</dt><dd>"+fmt(p.repairBase)+"</dd>")
     +(p.contacts>=1?"<dt>Motivation</dt><dd>"+(p.contacts>=2?p.mot+"/10":"Reading: "+(p.mot>=7?"high":p.mot>=4?"medium":"low")+" — one more conversation for the real number")+"</dd>":"<dt>Motivation</dt><dd>Unknown — go talk to them</dd>")
     +(p.contractPrice?"<dt>Contract price</dt><dd>"+fmt(p.contractPrice)+"</dd>":"")
+    +(p.signDeadline&&p.stage==="accepted"?"<dt>Sign by</dt><dd>Day "+p.signDeadline+" ("+Math.max(0,p.signDeadline-S.day)+" days left)</dd>":"")
     +(p.deadline&&p.stage==="contracted"?"<dt>Closing deadline</dt><dd>Day "+p.deadline+" ("+(p.deadline-S.day)+" days left)</dd>":"")
     +"</dl>";
   /* --- stage bodies --- */
@@ -2487,19 +2708,25 @@ function renderPanel(){
   if(p.stage==="ready"){
     const m=mao(p);
     h+="<h3>2 · Underwrite it</h3>"
-      +"<p class='small'>Comps the game pulled: "+p.comps.map(fmt).join(" · ")+" — one is stale, one is across a dividing road. The ARV already discounts for that noise.</p>"
-      +"<div class='lbl small' style='font-weight:700'>Rehab scope for the estimate</div><div class='pills' id='scopePills'>"
-      +Object.keys(SCOPES).map(k=>"<button data-scope='"+k+"' class='"+(p.scope===k?"on":"")+"'>"+SCOPES[k].label+" · "+fmt(p.repairBase*SCOPES[k].mult)+"</button>").join("")+"</div>"
-      +"<div class='formula'>MAO = (ARV "+fmt(m.adjArv)+" × 70%) − repairs "+fmt(m.repairs)+" = <b>"+fmt(m.mao)+"</b><br><span class='small muted'>MAO is the most you can pay and still leave the buyer their discount and yourself a fee. Offers above it are allowed. They are also how runs die.</span></div>"
+      +(p.isLand
+        ? "<p class='small'>Land comps the game pulled: "+p.comps.map(fmt).join(" · ")+" — one is stale, one is across a dividing road. The land value already discounts for that noise.</p>"
+          +"<p class='small'>Vacant land — <b>no rehab scopes and no repair line</b>. There is nothing to fix up; the underwrite is land value against price, full stop.</p>"
+          +"<div class='formula'>Land MAO = (Land value "+fmt(m.adjArv)+" × 70%) − repairs $0 = <b>"+fmt(m.mao)+"</b><br><span class='small muted'>MAO is the most you can pay and still leave the buyer their discount and yourself a fee. Offers above it are allowed. They are also how runs die.</span></div>"
+        : "<p class='small'>Comps the game pulled: "+p.comps.map(fmt).join(" · ")+" — one is stale, one is across a dividing road. The ARV already discounts for that noise.</p>"
+          +"<div class='lbl small' style='font-weight:700'>Rehab scope for the estimate</div><div class='pills' id='scopePills'>"
+          +Object.keys(SCOPES).map(k=>"<button data-scope='"+k+"' class='"+(p.scope===k?"on":"")+"'>"+SCOPES[k].label+" · "+fmt(p.repairBase*SCOPES[k].mult)+"</button>").join("")+"</div>"
+          +"<div class='formula'>MAO = (ARV "+fmt(m.adjArv)+" × 70%) − repairs "+fmt(m.repairs)+" = <b>"+fmt(m.mao)+"</b><br><span class='small muted'>MAO is the most you can pay and still leave the buyer their discount and yourself a fee. Offers above it are allowed. They are also how runs die.</span></div>")
       +(p.counter?(function(){ const crP=p.channel==="agent"?0.06 : p.channel==="broker"?0.015 : 0; return "<p><b>Seller countered at "+fmt(p.counter)+".</b> "+(crP>0? "That gross nets them "+fmt(Math.round(p.counter*(1-crP)))+" after the "+(p.channel==="agent"?"6% agent commission":"1.5% broker fee")+" — their required net is near there, and the counter is priced so the channel cost lands on your gross." : "Their required net is near there — no channel cost on this route, so the counter is the net.")+" Your MAO is "+fmt(m.mao)+".</p>"; })():"")
       +"<div style='margin:8px 0'><button class='btn teal' data-vc='1'>Voice Call — negotiate live (optional)</button> <span class='small muted'>Simulated call. Nobody real is on the other end.</span></div>"+creativeOfferHTML(p)
       +"<div class='formula' id='netLine'></div>"
       +"<label class='small' style='font-weight:700;display:block;margin-top:8px'>Your offer</label>"
-      +"<input type='number' id='offerInput' value='"+(p.offer||Math.max(1000,Math.round(m.mao-8000)))+"' step='500' min='0'>"
+      +"<input type='number' id='offerInput' value='"+(p.offer||(p.isLand?Math.max(500,Math.round(m.mao*0.85/500)*500):Math.max(1000,Math.round(m.mao-8000))))+"' step='any' min='1' inputmode='numeric'>"
+      +"<div id='offerWarn'></div>"
       +"<div style='margin-top:8px'><button class='btn primary' data-act='offer'>Make Offer · 1 day</button></div>";
   }
   if(p.stage==="accepted"){
     h+="<h3>3 · Paper the contract</h3>"
+      +(p.signDeadline?"<div class='lesson bad'><b>Signing deadline — day "+p.signDeadline+" · "+Math.max(0,p.signDeadline-S.day)+" days left</b>Accepted is not contracted. Sign within the window or the seller walks and the deal dies unsigned — the autopsy records it as death by unsigned paperwork. Earnest money is only at risk once you sign, so an unsigned walk costs the deal, not a deposit.</div>":"")
       +"<p class='small'>Contract price: <b>"+fmt(p.contractPrice)+"</b>. Earnest money goes at risk the moment you sign. The assignment clause decides whether wholesaling this deal is even legal.</p>"
       +"<div class='small' style='font-weight:700'>Earnest money deposit</div><div class='pills' id='emdPills'>"
       +[500,1000,2500].map(v=>"<button data-emd='"+v+"' class='"+(p.emd===v?"on":"")+"'>"+fmt(v)+"</button>").join("")+"</div>"
@@ -2509,17 +2736,21 @@ function renderPanel(){
       +"<button class='btn primary' data-act='sign'>Sign Contract</button>";
   }
   if(p.stage==="contracted"){
-    h+="<h3>4 · Pick your exit</h3><p class='small'>One spine, three exits. The numbers pick, not the habit.</p>";
+    h+="<h3>4 · Pick your exit</h3><p class='small'>"+(p.isLand?"A land deal exits one way: assignment. There is no house to flip, hold, or rent.":"One spine, three exits. The numbers pick, not the habit.")+"</p>";
     /* wholesale */
     h+="<h4 class='cond' style='font-size:17px;margin:12px 0 4px'>Wholesale — assign the contract</h4>";
-    if(!p.hasClause) h+="<div class='lesson bad'><b>Blocked</b>No assignment clause in this contract. Wholesaling is off the table for this deal. Flip it, hold it, or lose the EMD by day "+p.deadline+".</div>";
+    if(!p.hasClause) h+="<div class='lesson bad'><b>Blocked</b>No assignment clause in this contract. Wholesaling is off the table for this deal. "+(p.isLand?"On a vacant lot there is no fallback exit — the EMD is lost if no closing happens by day "+p.deadline+".":"Flip it, hold it, or lose the EMD by day "+p.deadline+".")+"</div>";
     else {
       h+=(S.buyers||[]).map((b,i)=>{ const c=buyerCheck(p,b);
-        return "<div class='buyer "+(c.ok?"match":"")+"'><b>"+b.name+"</b> · "+b.zones.join(", ")+" · rehab up to "+["","light","mid","heavy"][b.maxRehab]+"<br><span class='why'>"+b.note+" "+c.why+"</span>"
+        return "<div class='buyer "+(c.ok?"match":"")+"'><b>"+b.name+"</b> · "+b.zones.join(", ")+(p.isLand?"":" · rehab up to "+["","light","mid","heavy"][b.maxRehab])+"<br><span class='why'>"+(p.isLand?"Land buyer. Prices off land value — no repairs come out of their max. ":b.note+" ")+c.why+"</span>"
         +(c.ok?"<div style='margin-top:6px'><button class='btn small teal' data-assign='"+i+"'>Assign — fee "+fmt(c.fee)+"</button></div>":"")+"</div>"; }).join("");
     }
-    /* funding panel — one panel, every route, flip or hold */
-    h+=fundingPanelHTML(p);
+    /* funding panel — one panel, every route, flip or hold. Vacant land has
+       no takedown: nothing to rehab, rent, or refinance, so the stack is
+       replaced with the reason, not shown as if it applied. */
+    h+=p.isLand
+      ? "<div class='lesson'><b>Land deal — no funding stack</b>The flip / hold funding routes do not apply to a vacant lot: there is no house to take down, rehab, rent, or refinance. Assign the contract above, or let the deadline take the EMD.</div>"
+      : fundingPanelHTML(p);
   }
   if(p.stage==="optioned"){
     const c=p.creative||{fee:2500,credit:200,strike:p.contractPrice};
@@ -2599,8 +2830,19 @@ function bindPanel(p){
   el.querySelectorAll("[data-selloffer]").forEach(b=>b.onclick=()=>actSellFlip(p.id,b.dataset.selloffer));
   el.querySelectorAll("[data-assignopt]").forEach(b=>b.onclick=()=>actAssignOption(p.id));
   el.querySelectorAll("[data-exercise]").forEach(b=>b.onclick=()=>actExerciseOption(p.id));
-  (function(){ const nl=el.querySelector("#netLine"); const inp=el.querySelector("#offerInput");
+  (function(){ const nl=el.querySelector("#netLine"); const inp=el.querySelector("#offerInput"); const ow=el.querySelector("#offerWarn");
     if(nl&&inp){ const upd=function(){ const v=Math.round(Number(inp.value)||0);
+      /* Live offer sanity, rendered cleanly in the panel BEFORE presenting —
+         never as a stray field artifact. Three states: above ARV (the offer
+         will be refused, it is never presented), above the best buyer max
+         but at or under ARV (presentable, but the deal cannot assign at
+         that price), and clean (nothing shown). */
+      if(ow){
+        if(v>p.arv){ ow.innerHTML="<div class='lesson bad'><b>Refused at the door — above value</b>"+fmt(v)+" is above this property's "+(p.isLand?"land value":"ARV")+" of "+fmt(p.arv)+". No buyer or lender can fund past value — buyers price off "+(p.isLand?"land value":"ARV minus repairs")+" and lenders lend against appraised value — so this offer will be refused and never presented. Re-price at or under "+(p.isLand?"land value":"ARV")+".</div>"; }
+        else if(v>0&&v>bestBuyerMax(p)){ ow.innerHTML="<div class='lesson'><b>Warning — cannot assign at this price</b>"+fmt(v)+" is above the best buyer max on this map ("+fmt(bestBuyerMax(p))+"). No buyer on your list can take this deal at that price, so if the seller accepts, wholesaling is dead: you would have to fund it yourself or lose the earnest money. You may still present it — the panel is warning you, not blocking you.</div>"; }
+        else if(v<=0){ ow.innerHTML="<div class='lesson'><b>No offer yet</b>Type a whole-dollar amount to see the seller's net math and present it.</div>"; }
+        else ow.innerHTML="";
+      }
       /* The seller's required NET, computed with the same formula actOffer judges:
          the floor is fixed in net dollars; the gross that clears it grosses up by channel. */
       let reqNet=Math.max(Math.round(p.arv*(S.mapObj.cls==='A'?0.62:S.mapObj.cls==='D'?0.40:0.48)/500)*500, p.asking - p.mot*CLASS_INFO[S.mapObj.cls].firm) + (p.callBonus||0);
@@ -2620,12 +2862,16 @@ function bindPanel(p){
 }
 function renderOps(){
   const p=sel(); const ops=$("#ops");
+  /* the bottom bar only ever shows state belonging to the map in play:
+     while the select screen is up, it renders nothing at all */
+  const ssEl=document.getElementById("selectScreen");
+  if(ssEl && !ssEl.classList.contains("hidden")){ ops.innerHTML=""; ops.classList.add("hidden"); return; }
   if(!p){ ops.innerHTML="<span class='who'>No house selected</span>"; return; }
   let label="Select a house", btns="";
   if(p.vacant){ label="Vacant lot"; btns="<button class='btn primary' id='opMain'>Run Marketing · $300</button>"; }
   else if(p.stage==="lead"||p.stage==="contacting"){ label=stageLabel(p); btns="<button class='btn primary' id='opMain'>Call Seller · $40</button>"; }
   else if(p.stage==="ready"){ label="Underwrite"; btns="<button class='btn primary' id='opMain'>Review Numbers in Panel</button>"; }
-  else if(p.stage==="accepted"){ label="Paper it"; btns="<button class='btn primary' id='opMain'>Set EMD &amp; Clause in Panel</button>"; }
+  else if(p.stage==="accepted"){ label=p.signDeadline? "Paper it — sign by day "+p.signDeadline+" ("+Math.max(0,p.signDeadline-S.day)+"d left)" : "Paper it"; btns="<button class='btn primary' id='opMain'>Set EMD &amp; Clause in Panel</button>"; }
   else if(p.stage==="contracted"){ label="Choose exit by day "+p.deadline; btns="<button class='btn primary' id='opMain'>Pick Exit in Panel</button>"; }
   else if(p.stage==="optioned"){ label="Lease option — control"; btns="<button class='btn primary' id='opMain'>Assign or Exercise in Panel</button>"; }
   else if(p.stage==="rehab-ready"){ label="Flip — rehab next"; btns="<button class='btn primary' id='opMain'>Start Rehab in Panel</button>"; }
@@ -2817,7 +3063,10 @@ function drawPainting(cv,nb,props,activeIdx,thumb){
   const AP=ARCH_PAINT[nb.arch]||ARCH_PAINT.brick;
   const rnd=seededRand(seedFor(nb.id)+7);
   props=props||genProps(nb);
-  const vacantIdx=nb.cls==="D"?props.length-1:-1;
+  /* an unpriced vacant slot remains only on a D map outside the Dec 29
+     ruling — Englewood / Greater Ville templates carry isLand instead, and
+     West End's template list is already one short (scenery) */
+  const vacantIdx=(nb.cls==="D"&&nb.id!=="west-end-bham"&&nb.id!=="englewood"&&nb.id!=="greater-ville")?props.length-1:-1;
   const pk=pocketOf(nb);
   /* painterly backdrop around the pocket */
   const bg=g.createLinearGradient(0,0,0,PAINT_H);
@@ -2844,11 +3093,12 @@ function drawPainting(cv,nb,props,activeIdx,thumb){
     const L=pk.lots[i%pk.lots.length];
     const cx=T.X(L[0]/1000), cy=T.Y(L[1]/1000);
     const isVacant=(i===vacantIdx);
+    const isLand=!!t.isLand;
     const active=(i===activeIdx);
     g.save(); g.translate(cx,cy); g.rotate(-(L[2]||0)*Math.PI/180);
-    g.fillStyle=isVacant?"#9a7c55":(nb.cls==="D"?"#93a75e":"#86b364");
+    g.fillStyle=(isVacant||isLand)?"#9a7c55":(nb.cls==="D"?"#93a75e":"#86b364");
     rr(g,-lw/2,-lh/2,lw,lh,12); g.fill();
-    if(!isVacant){
+    if(!isVacant&&!isLand){
       g.save(); rr(g,-lw/2,-lh/2,lw,lh,12); g.clip();
       g.fillStyle="rgba(255,255,255,.06)";
       for(let bx=-lw/2+14;bx<lw/2;bx+=44) g.fillRect(bx,-lh/2,20,lh);
@@ -2857,14 +3107,14 @@ function drawPainting(cv,nb,props,activeIdx,thumb){
     }
     g.strokeStyle=active?"#c8501f":"rgba(255,255,255,.65)"; g.lineWidth=active?5:2.2;
     rr(g,-lw/2,-lh/2,lw,lh,12); g.stroke();
-    if(isVacant){
+    if(isVacant||isLand){
       g.fillStyle="#2f6fd0";
       [[-lw/2+16,-lh/2+16],[lw/2-16,-lh/2+16],[-lw/2+16,lh/2-16],[lw/2-16,lh/2-16]].forEach(function(fp){
         g.fillRect(fp[0]-1.4,fp[1]-13,2.8,13);
         g.beginPath(); g.moveTo(fp[0]+1,fp[1]-13); g.lineTo(fp[0]+13,fp[1]-9); g.lineTo(fp[0]+1,fp[1]-5); g.closePath(); g.fill();
       });
       g.fillStyle="rgba(30,25,18,.65)"; g.font="700 15px 'Baloo 2', sans-serif"; g.textAlign="center"; g.textBaseline="middle";
-      g.fillText("VACANT LOT",0,4);
+      g.fillText(isLand?"LAND FOR SALE":"VACANT LOT",0,4);
     } else {
       /* house from above: roof, ridge, chimney — size follows the map's lot scale */
       const hw2=lw*0.56*(nb.lotScale||1), hh2=lh*0.56, hx=-hw2/2, hy=-hh2/2;
@@ -2967,8 +3217,15 @@ function showPaintLot(idx){
   const card=document.getElementById("paintLotCard"), frame=document.getElementById("paintFrame");
   if(!card||!frame||!paintNb||!paintProps) return;
   const t=paintProps[idx]; if(!t) return;
-  const isVacant=(paintNb.cls==="D"&&idx===paintProps.length-1);
-  if(isVacant){
+  const isLand=!!t.isLand;
+  const isVacant=!isLand&&(paintNb.cls==="D"&&paintNb.id!=="west-end-bham"&&paintNb.id!=="englewood"&&paintNb.id!=="greater-ville"&&idx===paintProps.length-1);
+  if(isLand){
+    card.innerHTML="<button class='x' id='plcX' aria-label='Close'>✕</button><h4>"+t.addr+"</h4>"
+      +"<span class='sit-chip'>Vacant lot — land deal</span>"+"<p style='margin-top:6px'><span class='ch-badge ch-"+channelForIndex(idx)+"'>"+CHANNELS[channelForIndex(idx)].label+"</span></p>"
+      +"<p><b>Asking "+fmt(t.asking)+"</b> · Land value "+fmt(t.landValue||t.arv)+" · "+t.zone+" side</p>"
+      +"<p>Land seller: "+t.seller+"<br>Raw vacant land — no house, no rehab scope, no repair line. Underwrite the land value against the price, then assign to a land buyer.</p>"
+      +"<p class='muted'>Preview only — press Play below to work this deal.</p>";
+  } else if(isVacant){
     card.innerHTML="<button class='x' id='plcX' aria-label='Close'>✕</button><h4>"+t.addr+"</h4>"
       +"<span class='sit-chip'>Vacant lot</span>"
       +"<p>Dirt and survey flags in the painting — an empty lot on the floor. In play, a marketing run fills it with a fresh lead.</p>"
@@ -2992,6 +3249,12 @@ function showPaintLot(idx){
 function hidePaintLot(){ const card=document.getElementById("paintLotCard"); if(card) card.classList.add("hidden"); }
 function showSelect(){
   hideRibbon();
+  /* BOTTOM-BAR STATE RESET: the ops bar lives outside the game wrap, so a
+     selected lead's card would otherwise persist in it while the player
+     browses other neighborhoods on the select screen. Returning to the
+     picker clears the bar entirely; startMap restores it for the map
+     actually being played, showing only that map's state. */
+  const opsEl=document.getElementById("ops"); if(opsEl){ opsEl.classList.add("hidden"); opsEl.innerHTML=""; }
   const ws=document.getElementById("worldStep"); if(ws) ws.classList.remove("hidden");
   const ps=document.getElementById("paintStep"); if(ps) ps.classList.add("hidden");
   renderWorld();
@@ -3046,7 +3309,7 @@ $("#btnRestart").onclick=()=>{ S.finished=false; startMap(S.mapId,false); };
 const _brv=$("#btnResetView"); if(_brv) _brv.onclick=()=>{ resetView3D(); };
 const _bss=$("#btnShowSelect"); if(_bss) _bss.onclick=()=>{ showSelect(); };
 const _tog=document.getElementById("unlockAllToggle"); if(_tog) _tog.onchange=()=>{ if(S){ S.unlockAll=_tog.checked; } renderWorld(); };
-const _cancel=document.getElementById("btnCancelSelect"); if(_cancel) _cancel.onclick=()=>{ const ss=document.getElementById("selectScreen"); if(ss) ss.classList.add("hidden"); const gw=document.getElementById("gameWrap"); if(gw) gw.classList.remove("hidden"); };
+const _cancel=document.getElementById("btnCancelSelect"); if(_cancel) _cancel.onclick=()=>{ const ss=document.getElementById("selectScreen"); if(ss) ss.classList.add("hidden"); const gw=document.getElementById("gameWrap"); if(gw) gw.classList.remove("hidden"); const opsEl=document.getElementById("ops"); if(opsEl) opsEl.classList.remove("hidden"); if(S) renderOps(); };
 document.addEventListener("click",e=>{ const pop=$("#hudpop"); if(pop.classList.contains("open") && !pop.contains(e.target) && !e.target.closest(".lot") && !e.target.closest("#floor3dCanvas")) pop.classList.remove("open"); });
 
 
@@ -3075,7 +3338,7 @@ function setupSideRail(){
 setupSideRail();
 /* collapsed overlay cards expand again on tap/click */
 (function(){
-  var fh=document.querySelector("#gameWrap .floor-head");
+  var fh=document.querySelector("#floorView .floor-head");
   if(fh) fh.addEventListener("click",function(){ if(fh.classList.contains("is-collapsed")) expandOverlays(); });
   var gc=document.getElementById("goalCard");
   if(gc) gc.addEventListener("click",function(){ if(gc.classList.contains("is-collapsed")) expandOverlays(); });
