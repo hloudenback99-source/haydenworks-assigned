@@ -1154,6 +1154,50 @@ const CHANNELS={
  broker:{label:"Broker", short:"Broker", desc:"Investor-friendly broker brought this deal and takes a visible fee. Closings raise your broker tier; burning one stops the flow."},
  offmarket:{label:"Off-Market Direct", short:"Direct", desc:"Your own outreach loop — no gatekeeper, no commission line."}
 };
+/* ================= BALANCE CALIBRATION — BY CHANNEL (Hayden, Dec 29, 2026) =================
+   Ruling: "We want it to be as realistic as possible. However often that
+   happens in the market IRL is how often it should happen in the game."
+   In the real market the channel decides the odds: agent-listed stock is
+   retail-priced and rarely pencils for a wholesaler; broker stock sometimes
+   does; owner-listed and off-market direct are where wholesale works.
+   DESIGN TARGETS (design targets, NOT sourced statistics): across the 12
+   maps, housed lots penciling — agent ~1 in 6, broker ~2 in 6, owner ~4 in
+   6, off-market direct ~4–5 in 6.
+   PENCIL DEFINITION (the project's established test, one identical
+   definition for the BEFORE and AFTER counts): a housed lot pencils when,
+   priced at the seller's grossed-up required-net floor, at least one buyer
+   on the map's bench passes buyerCheck (buy-box zone, rehab fit, and the
+   assignment fee at or above the class fee floor).
+   BEFORE (69 housed lots): agent 8/24 · broker 4/12 · owner 13/21 ·
+   off-market 7/12 — too uniform; Maplewood penciled 6/6, every channel.
+   AFTER  (69 housed lots): agent 4/24 (1 in 6) · broker 4/12 (2 in 6) ·
+   owner 14/21 (4 in 6) · off-market 8/12 (4 in 6, the low end of 4–5 in 6)
+   — total 30/69. Class A stays 0/6 on all three A maps, by design.
+   The levers, applied inside requiredNet() only: firmMult scales the
+   per-motivation-point concession (the class firm step) for that channel —
+   an agent anchors the seller near list and concedes less, a broker
+   concedes slightly less, an owner negotiating directly concedes far more
+   (no agent is anchoring them to retail), and a direct off-market seller
+   concedes somewhat more; baseAdd shifts the %-of-ARV net floor for that
+   channel — agent/broker floors sit a touch firmer, owner floors a touch
+   softer, and the off-market floor (which binds on the D maps, where the
+   asking-derived term rarely does) sits notably softer, because direct
+   deals are where the discount actually lives. Individual stories stay
+   intact: motivation still moves every floor lot by lot — the motivated
+   agent-listed Collinwood lot (mot 9, tired landlord) still pencils, and
+   the stubborn Ferguson absentee off-market lot still refuses.
+   FENCES HONORED: no asking price, ARV, repair, rent or seeded template
+   changed (genProps output is byte-identical); the MAO formula, the
+   channel fee rates (6% / 1.5% / 0%) and the gross-up math are untouched;
+   land deals are exempt (isLand uses the neutral calibration, so both
+   priced land lots price exactly as before). */
+const CHANNEL_CAL={
+ agent:{firmMult:0.90, baseAdd:0.015},
+ broker:{firmMult:0.95, baseAdd:0.005},
+ owner:{firmMult:2.00, baseAdd:-0.010},
+ offmarket:{firmMult:1.20, baseAdd:-0.070}
+};
+const CHANNEL_CAL_NEUTRAL={firmMult:1, baseAdd:0};
 const AGENT_NAMES=["K. Brennan, Realtor","D. Osei, Realtor","P. Callahan, Agent","R. Voss, Realtor"];
 const BROKER_NAMES=["M. Delgado, Broker","T. Whitfield, Broker","J. Park, Broker"];
 function channelForIndex(i){ return ["agent","owner","broker","offmarket","agent","owner"][i%6]; }
@@ -1866,10 +1910,11 @@ function actOffer(id){
      Agent-listed at 6% commission genuinely costs more gross to land than
      owner-listed at 0%; broker deals carry their 1.5% fee the same way;
      off-market direct stays 0%. Creative intent lowers the required NET itself
-     (the seller values the terms), then the channel gross-up applies on top. */
-  let reqNet=Math.max(Math.round(p.arv*(S.mapObj.cls==='A'?0.62:S.mapObj.cls==='D'?0.40:0.48)/500)*500, p.asking - p.mot*CLASS_INFO[S.mapObj.cls].firm) + (p.callBonus||0);
-  if(p.creativeIntent==="sellerfin") reqNet=Math.round(reqNet*0.97/500)*500;
-  if(p.creativeIntent==="subto") reqNet=Math.round(reqNet*0.95/500)*500;
+     (the seller values the terms), then the channel gross-up applies on top.
+     The required net itself comes from requiredNet() — the one shared,
+     channel-calibrated floor (see CHANNEL_CAL) — so the number judged here
+     and the number shown in the offer window can never diverge. */
+  let reqNet=requiredNet(p);
   const chRate = p.channel==="agent"?0.06 : p.channel==="broker"?0.015 : 0;
   const grossNeeded = chRate>0 ? Math.ceil(reqNet/(1-chRate)/500)*500 : reqNet;
   const netOffer = Math.round(offer*(1-chRate));
@@ -3358,7 +3403,14 @@ function bindPanel(p){
    teaches the step. All math below is the existing math, unhomed from the
    old inline panel form; actOffer still judges the presented offer. */
 function requiredNet(p){
-  let reqNet=Math.max(Math.round(p.arv*(S.mapObj.cls==='A'?0.62:S.mapObj.cls==='D'?0.40:0.48)/500)*500, p.asking - p.mot*CLASS_INFO[S.mapObj.cls].firm) + (p.callBonus||0);
+  /* channel calibration (CHANNEL_CAL, Dec 29, 2026): the class base floor
+     and firm step are shifted per channel — firmMult scales how much the
+     seller concedes per motivation point, baseAdd shifts the %-of-ARV net
+     floor. Land deals are exempt (neutral), exactly as before. */
+  const cal=p.isLand?CHANNEL_CAL_NEUTRAL:(CHANNEL_CAL[p.channel]||CHANNEL_CAL_NEUTRAL);
+  const basePct=(S.mapObj.cls==='A'?0.62:S.mapObj.cls==='D'?0.40:0.48)+cal.baseAdd;
+  const effFirm=Math.round(CLASS_INFO[S.mapObj.cls].firm*cal.firmMult);
+  let reqNet=Math.max(Math.round(p.arv*basePct/500)*500, p.asking - p.mot*effFirm) + (p.callBonus||0);
   if(p.creativeIntent==="sellerfin") reqNet=Math.round(reqNet*0.97/500)*500;
   if(p.creativeIntent==="subto") reqNet=Math.round(reqNet*0.95/500)*500;
   return reqNet;
