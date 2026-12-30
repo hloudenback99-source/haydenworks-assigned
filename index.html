@@ -188,9 +188,9 @@ table.fin td.num,table.fin th.num{text-align:right;font-variant-numeric:tabular-
 table.fin tr.locked td{opacity:.55}
 table.fin .risk{font-size:12px;color:var(--muted)}
 table.fin .reason{font-size:12px;color:var(--red);font-weight:600}
-.lender{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin:7px 0;background:var(--panel2)}
+.lender{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin:7px 0;background:var(--panel2);min-width:0;overflow-wrap:break-word}
 .lender.closed{opacity:.6;border-color:var(--red)}
-.lender .terms{font-size:13px;color:var(--muted)}
+.lender .terms{font-size:13px;color:var(--muted);overflow-wrap:break-word}
 .lender .pitchres{font-size:13.5px;margin-top:5px}
 @media (max-width:640px){
   table.fin thead{display:none}
@@ -202,17 +202,17 @@ table.fin .reason{font-size:12px;color:var(--red);font-weight:600}
 
 /* ---------- views ---------- */
 .viewbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow)}
-.pipe{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-@media (max-width:900px){.pipe{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:520px){.pipe{grid-template-columns:1fr}}
-.pipe .col{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:110px}
+.pipe{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+@media (max-width:900px){.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.pipe{grid-template-columns:minmax(0,1fr)}}
+.pipe .col{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:110px;min-width:0}
 .pipe .col h4{margin:0 0 7px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-.pipe .card{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:7px 9px;margin-bottom:6px;cursor:pointer;font-size:13.5px}
+.pipe .card{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:7px 9px;margin-bottom:6px;cursor:pointer;font-size:13.5px;overflow-wrap:break-word}
 .pipe .card b{display:block;font-size:14px}
 table.port{width:100%;border-collapse:collapse;font-size:14.5px}
 table.port th,table.port td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
 table.port td.num,table.port th.num{text-align:right;font-variant-numeric:tabular-nums}
-.stack{display:grid;gap:8px}
+.stack{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 @media (max-width:640px){
   table.port thead{display:none}
   table.port tr{display:block;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;padding:6px}
@@ -367,7 +367,11 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
   background:transparent;border:0;border-bottom:1px solid var(--line);
   border-radius:0;box-shadow:none;
 }
-.side-rail .viewbox>#pipe,.side-rail .viewbox>#portBody,.side-rail .viewbox>#fundBody{flex:none;width:100%}
+.side-rail .viewbox>#pipe,.side-rail .viewbox>#portBody,.side-rail .viewbox>#fundBody{flex:none;width:100%;min-width:0;max-width:100%}
+/* the Pipeline board lives in the rail: two shrinkable columns, so all six
+   stage columns fit the panel width and stay reachable by the rail's own
+   vertical scroll — never clipped past its right edge */
+.side-rail .pipe{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* detail-panel headings are in-flow too, and sit above every overlay layer
    that shares the rail, so no bar can ever cover a panel heading */
 .side-rail .panel h2,.side-rail .panel h3{position:relative;z-index:2}
@@ -880,7 +884,6 @@ body.auth-locked #selectScreen,body.auth-locked #gameWrap,body.auth-locked .ops,
         <div class="floor-head">
           <h2 id="floorName">Neighborhood Floor</h2>
           <span class="fname" id="floorMeta"></span>
-          <div class="modeled-line" id="floorModeled" style="flex-basis:100%"></div>
         </div>
         <div class="floor3d-wrap hidden" id="floor3dWrap">
           <div id="floor3dCanvas" aria-label="3D neighborhood floor. Drag to orbit, scroll or pinch to zoom, right-drag to pan. Tap a house to select it."></div>
@@ -1412,7 +1415,7 @@ function startMap(mapId, fresh){
   if(nb.cls==="D"&&nb.id!=="west-end-bham"&&nb.id!=="englewood"&&nb.id!=="greater-ville"){ const vp=S.props[S.props.length-1]; vp.vacant=true; vp.stage="lead"; }
   if(T3){ T3.idsKey=null; frameCameraForMap(true); }
   S.sel=(S.props.find(function(p){return !p.vacant;})||S.props[0]).id; S.autopsy=[]; S.lessons=[];
-  pushLesson("good", nb.name+" — "+CLASS_INFO[nb.cls].label, modeledOn(nb)+". "+nb.char+" Goal: "+L().goalText);
+  pushLesson("good", nb.name+" — "+CLASS_INFO[nb.cls].label, nb.char+" Goal: Close "+nb.goalDeals+" deals (any exit) and finish with at least "+fmt(nb.goalCash)+" cash in "+nb.dayLimit+" days.");
   const gw=document.getElementById("gameWrap"); if(gw) gw.classList.remove("hidden");
   const ss=document.getElementById("selectScreen"); if(ss) ss.classList.add("hidden");
   const opsEl=document.getElementById("ops"); if(opsEl) opsEl.classList.remove("hidden");
@@ -2892,7 +2895,6 @@ function render(){
   /* floor */
   $("#floorName").textContent=L().name;
   $("#floorMeta").textContent=L().sub+" · "+CLASS_INFO[S.mapObj.cls].label+" · ARV "+fmt(S.mapObj.arv[0])+"–"+fmt(S.mapObj.arv[1])+" · Rent "+fmt(S.mapObj.rent[0])+"–"+fmt(S.mapObj.rent[1])+"/mo · "+fmt(S.mapObj.ppsf)+"/sqft · DOM "+S.mapObj.dom+" · SIMULATED properties";
-  const fm=document.getElementById("floorModeled"); if(fm) fm.textContent=modeledOn(S.mapObj)+" — modeled twin, not a parcel copy. Streets: "+S.mapObj.streets.join(" · ")+" · Layout: real pocket roads + building footprints (OpenStreetMap) · Architecture: "+S.mapObj.arch;
   const lotHTML=p=>{
     const b=bandInfo(p);
     const qt=qualityTier(p);
@@ -3731,6 +3733,14 @@ function drawVignette(cv,nb){
 let ribbonShownFor=null, paintArmedId=null;
 function renderWorld(){
   const grid=document.getElementById("medGrid"); if(!grid) return;
+  /* the ribbon is the hover/focus card for the medallion under the pointer
+     right now — a picker rebuild must never resurrect the last hovered or
+     visited neighborhood's card. Entering or returning to the picker
+     always starts with the ribbon closed and emptied, so whatever it next
+     shows is the medallion actually being hovered/focused, with its
+     "You are here" state computed fresh from the current map in showRibbon */
+  hideRibbon();
+  const ribEl=document.getElementById("medRibbon"); if(ribEl) ribEl.innerHTML="";
   const tog=document.getElementById("unlockAllToggle"); if(tog && S) tog.checked=!!S.unlockAll;
   grid.innerHTML=NB.map(function(nb){
     const locked=!isUnlocked(nb);
@@ -3831,6 +3841,8 @@ function projToPaint(v){
   const p=v.clone().project(T3.camera);
   return {x:(p.x*0.5+0.5)*PAINT_W, y:(-p.y*0.5+0.5)*PAINT_H};
 }
+let _tagMeasCtx=null;
+function tagMeasureCtx(){ if(!_tagMeasCtx) _tagMeasCtx=document.createElement("canvas").getContext("2d"); return _tagMeasCtx; }
 function captureOneTwin(nb){
   const props=buildPreviewProps(nb);
   S={ level:0, mapId:nb.id, mapObj:nb, cash:nb.startCash, day:1, rep:50, crews:2, materials:20,
@@ -3873,9 +3885,19 @@ function captureOneTwin(nb){
       if(mp.y<topY) topY=mp.y;
     }
     if(!tag){ const tp=projToPaint(new THREE.Vector3(pos.x,3,pos.z)); if(tp.y<topY) topY=tp.y; tag={x:ground.x,y:topY}; }
+    /* the price tag drawPainting hangs above the pin (its rect sits at
+       tag.y-58, 23px tall, centred on tag.x) is part of THIS lot's
+       hit-area: fold the tag's rect into the bounds, so clicking the tag
+       itself opens the lot exactly as clicking its house does */
+    const tctx=tagMeasureCtx();
+    tctx.font="800 15px 'Baloo 2', sans-serif";
+    const ttw=tctx.measureText(priceTag(p.asking)).width+16;
+    const ttx=clamp(tag.x-ttw/2,4,PAINT_W-ttw-4), tty=clamp(tag.y-58,4,PAINT_H-30);
+    if(ttx<mnx)mnx=ttx; if(ttx+ttw>mxx)mxx=ttx+ttw;
+    if(tty<topY)topY=tty;
     const w=Math.min(PAINT_W,Math.max(64,(mxx-mnx)*1.3));
     const h=Math.min(PAINT_H,Math.max(84,(mxy-topY)*1.12+18));
-    const x=clamp(ground.x-w/2,0,Math.max(0,PAINT_W-w));
+    const x=clamp((mnx+mxx)/2-w/2,0,Math.max(0,PAINT_W-w));
     const y=clamp(mxy-h,0,Math.max(0,PAINT_H-h));
     hits.push({x:x,y:y,w:w,h:h});
     tags.push(tag);
@@ -3900,8 +3922,12 @@ function fallbackCaptureFor(nb){
     props.forEach(function(p,i){
       const pos=lotPos(i);
       const cx=(pos.x/pw.w+0.5)*PAINT_W, cy=(0.5-pos.z/pw.h)*PAINT_H;
-      const w=Math.max(72,10.2*MODEL_FIT/pw.w*PAINT_W*1.25), h=Math.max(84,8.6*MODEL_FIT/pw.h*PAINT_H*1.25+30);
-      hits.push({x:clamp(cx-w/2,0,PAINT_W-w), y:clamp(cy-h/2,0,PAINT_H-h), w:w, h:h});
+      const w=Math.max(88,10.2*MODEL_FIT/pw.w*PAINT_W*1.25), h=Math.max(84,8.6*MODEL_FIT/pw.h*PAINT_H*1.25+30);
+      /* the drawn price tag hangs above the tag anchor (drawPainting puts
+         its rect at tag.y-58): extend the hit up over the tag itself, so
+         the tag is clickable in the fallback frame exactly as in a capture */
+      const top=Math.min(cy-h/2,(cy-h/2+26)-58-4), bot=cy+h/2;
+      hits.push({x:clamp(cx-w/2,0,PAINT_W-w), y:clamp(top,0,PAINT_H), w:w, h:Math.min(PAINT_H,bot-top)});
       tags.push({x:cx, y:cy-h/2+26});
     });
   } finally { S=saveS; }
