@@ -368,7 +368,7 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
   background:transparent;border:0;border-bottom:1px solid var(--line);
   border-radius:0;box-shadow:none;
 }
-.side-rail .viewbox>#pipe,.side-rail .viewbox>#portBody,.side-rail .viewbox>#fundBody{flex:none;width:100%;min-width:0;max-width:100%}
+.side-rail .viewbox>#pipe,.side-rail .viewbox>#portBody,.side-rail .viewbox>#fundBody,.side-rail .viewbox>#finBody{flex:none;width:100%;min-width:0;max-width:100%}
 /* the Pipeline board lives in the rail: two shrinkable columns, so all six
    stage columns fit the panel width and stay reachable by the rail's own
    vertical scroll — never clipped past its right edge */
@@ -602,6 +602,36 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
 .ops .tab.t-pipe{color:var(--blue)} .ops .tab.t-pipe span{color:var(--ink)}
 .ops .tab.t-port{color:var(--purple)} .ops .tab.t-port span{color:var(--ink)}
 .ops .tab.t-fund{color:var(--gold)} .ops .tab.t-fund span{color:var(--ink)}
+.ops .tab.t-fin{color:#7a4a12} .ops .tab.t-fin span{color:var(--ink)}
+@media (prefers-color-scheme: dark){.ops .tab.t-fin{color:#d9a05a}}
+
+/* ---------- FINANCIALS (Dec 31): P&L statement, services, marketing ---------- */
+.fin-sec{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.fin-sec h3{margin:0 0 6px;font-size:17px;text-transform:uppercase;border:0;padding:0}
+table.stmt{width:100%;border-collapse:collapse;font-size:13.5px}
+table.stmt td,table.stmt th{padding:4px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.stmt td.num,table.stmt th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+table.stmt tr.tot td{border-top:2px solid var(--ink);border-bottom:0;font-weight:800;font-size:14.5px}
+table.stmt tr.sub td{color:var(--muted);font-size:12.5px;border-bottom:0;padding-top:1px}
+table.stmt tr.netpos td{color:var(--teal)} table.stmt tr.netneg td{color:var(--red)}
+table.stmt td .muted-note{font-weight:600}
+.svc-row{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin:7px 0;background:var(--panel2);min-width:0;overflow-wrap:break-word}
+.svc-row.locked{opacity:.55}
+.svc-row .svc-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.svc-row .svc-head b{font-size:15px}
+.svc-row .svc-cost{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.svc-row .svc-fx{font-size:13px;color:var(--muted);margin-top:2px;line-height:1.4}
+.svc-row .svc-lock{font-size:12.5px;font-weight:700;color:var(--red)}
+.tgl{border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:99px;padding:5px 13px;font-weight:800;font-size:12.5px;letter-spacing:.04em;text-transform:uppercase;min-height:2rem}
+.tgl.on{background:var(--teal);border-color:var(--teal);color:#fff}
+.tgl:disabled{opacity:.5;cursor:not-allowed}
+.nb-pick{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.nb-pick button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:99px;padding:4px 10px;font-weight:600;font-size:12.5px;min-height:1.9rem}
+.nb-pick button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.stmt-card{border:1px solid var(--line);border-radius:8px;margin:7px 0;background:var(--panel2);overflow:hidden}
+.stmt-card>button{width:100%;text-align:left;background:transparent;border:0;padding:9px 11px;font-weight:700;font-size:14px;color:var(--ink);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.stmt-card .stmt-detail{padding:0 11px 10px}
+.fin-guardrail{border:1px dashed var(--gold);border-radius:8px;padding:8px 11px;font-size:13px;font-weight:600;background:color-mix(in srgb, var(--gold) 8%, var(--panel));margin:8px 0}
 .ops .tab.t-fund.hot{color:var(--red)}
 @media (max-width:700px){ .ops .tab{min-width:0;flex:1;padding:5px 8px} .ops .tab small{display:none} .ops .tab span{font-size:13px} }
 
@@ -991,6 +1021,11 @@ body.auth-locked #selectScreen,body.auth-locked #gameWrap,body.auth-locked .ops,
       <div class="viewbox hidden" id="fundingView">
         <div class="floor-head"><h2>Funding — Every Obligation</h2><span class="fname" id="fundMeta"></span></div>
         <div id="fundBody"></div>
+      </div>
+
+      <div class="viewbox hidden" id="financialsView">
+        <div class="floor-head"><h2>Financials — Profit &amp; Loss</h2><span class="fname" id="finMeta"></span></div>
+        <div id="finBody"></div>
       </div>
     </div>
 
@@ -2191,7 +2226,8 @@ function actAssign(id,bIdx){
     if(p.channel==="agent" && gp.rapport>=60){ const vac=S.props.find(q=>q.vacant); if(vac){ actReferralFill(vac, gp.name); } }
     if(p.channel==="owner" && sellerPerson(p).rapport>=65){ const vac2=S.props.find(q=>q.vacant); if(vac2){ actReferralFill(vac2, sellerPerson(p).name); } }
   })();
-  S.dealsClosed++; S.totalFees+=fee; S.rep=clamp(S.rep+CLASS_INFO[S.mapObj.cls].repGain,0,100);
+  S.dealsClosed++; S.totalFees+=fee; if(typeof finIncomeAssign==="function") finIncomeAssign(fee);
+  S.rep=clamp(S.rep+CLASS_INFO[S.mapObj.cls].repGain,0,100);
   pushLesson("good","Assigned & closed — "+p.addr,"Buyer: "+b.name+". Assignment fee "+fmt(fee)+" collected, earnest money returned."+titleNote+" This is the wholesale loop end to end: lead, contact, math, paper, match, paid.");
   checkEnd(); render();
 }
@@ -2273,6 +2309,7 @@ function actSellFlip(id,offerType){
   const loanPayoff=p.loan;
   const net=sale - p.loan - p.interest - sellFees;
   const profit=net - (p.takedown?p.takedown.cashNeeded:0) - p.rehabCost + p.emd;
+  if(typeof finSaleProfit==="function") finSaleProfit(profit);
   const funder=p.funding?p.funding.family:null, lenderName=p.funding?p.funding.counterparty:null;
   S.cash+=net + p.emd;
   payoffFunding(p);
@@ -2315,6 +2352,7 @@ function actSellHold(id){
   const net=sale - p.loan - Math.round(sale*0.05);
   payoffFunding(p);
   S.cash+=net + p.emd; p.stage="closed"; p.dosDueDay=null;
+  if(typeof finSaleProfit==="function") finSaleProfit(net + p.emd - (p.takedown?p.takedown.cashNeeded:0) - (p.rehabCost||0));
   pushLesson("good","Hold sold — "+p.addr,"Sold at "+fmt(sale)+" after "+p.monthsHeld+" months of rent. Net after loan payoff and fees: "+fmt(net)+". Selling a hold into strength is an exit decision, not a failure of patience.");
   checkEnd(); render();
 }
@@ -2337,10 +2375,14 @@ function advanceMonth(){
   rented.forEach(p=>{
     p.monthsHeld++;
     const ciM=CLASS_INFO[S.mapObj.cls];
-    if(Math.random()<ciM.vacancy){ events.push(p.addr+": vacant this month — no rent, expenses still ran."); total-=Math.round(p.rent*0.28); }
-    else { let inc=p.rent-Math.round(p.rent*0.28); total+=inc;
-      if(Math.random()<0.25){ const m=Math.round((200+Math.floor(Math.random()*700))*ciM.maintMult); total-=m; events.push(p.addr+": maintenance call, "+fmt(m)+". Deferred maintenance is a loan taken from your future tenant."); }
-      if(S.mapId==="north-collinwood" && Math.random()<0.20){ const w=260; total-=w; events.push(p.addr+": lake-effect winter holding cost, "+fmt(w)+" for heat and snow. Collinwood winters are a line item."); } }
+    /* FINANCIALS: per-door settlement recorded for the P&L as it happens —
+       same rolls, same order, same numbers; the statement reads these. */
+    const _exp=Math.round(p.rent*0.28); let _col=0, _mnt=0;
+    if(Math.random()<ciM.vacancy){ events.push(p.addr+": vacant this month — no rent, expenses still ran."); total-=_exp; }
+    else { let inc=p.rent-_exp; _col=p.rent; total+=inc;
+      if(Math.random()<0.25){ const m=Math.round((200+Math.floor(Math.random()*700))*ciM.maintMult); _mnt+=m; total-=m; events.push(p.addr+": maintenance call, "+fmt(m)+". Deferred maintenance is a loan taken from your future tenant."); }
+      if(S.mapId==="north-collinwood" && Math.random()<0.20){ const w=260; _mnt+=w; total-=w; events.push(p.addr+": lake-effect winter holding cost, "+fmt(w)+" for heat and snow. Collinwood winters are a line item."); } }
+    if(typeof finRentLine==="function") finRentLine(p,_col,_exp,_mnt);
   });
   const finAdj=processFundingMonth(events);
   total+=finAdj;
@@ -2836,6 +2878,11 @@ function sync3D(){
 function dayPhase(){
   if(T3&&T3.forceDay) return "day";
   if(!S) return "day";
+  /* TIME INDICATOR (Dec 31): the phases are now readings of the one game
+     clock (window.__clockPhase, from the time cluster system) — advancing
+     the clock sweeps the light; the old 4-day cycle remains the fallback
+     if the clock has not started. */
+  if(typeof window!=="undefined"&&window.__clockPhase) return window.__clockPhase();
   return ["day","golden","dusk","night"][((S.day-1)%4+4)%4];
 }
 function applyDayNight(){
@@ -3752,7 +3799,12 @@ function renderPanel(){
   let detailsHTML=h.slice(fvLen);
   if(statLocked(p,"sit")) detailsHTML="<p class='small' style='margin-top:10px'><b>Situation</b> — "+statVal(p,"sit")+"</p>"+detailsHTML;
   h=h.slice(0,fvLen);
-  if(detailsHTML.trim()) h+="<button class='btn small panel-more-btn' data-more='1' aria-expanded='false'>Details ▸</button><div class='panel-details hidden' id='panelDetails'>"+detailsHTML+"</div>";
+  /* DETAILS EXPAND PERSISTENCE (Dec 31 fix): the open/closed state lives in
+     window.__detailsOpen, NOT in the emitted HTML — renderPanel rebuilds the
+     panel from scratch on every render, so any state kept only in the DOM
+     was reset by every in-panel tab click and every property switch. The
+     toggle (and the scroll-into-details helper) are the only writers. */
+  if(detailsHTML.trim()){ const _dOpen=!!window.__detailsOpen; h+="<button class='btn small panel-more-btn' data-more='1' aria-expanded='"+(_dOpen?"true":"false")+"'>"+(_dOpen?"Details ▾":"Details ▸")+"</button><div class='panel-details"+(_dOpen?"":" hidden")+"' id='panelDetails'>"+detailsHTML+"</div>"; }
   h+="<div class='panelhint' id='panelHint'>"+panelHint(p)+"</div>";
   el.innerHTML=h;
   bindPanel(p);
@@ -3783,12 +3835,13 @@ function bindPanel(p){
   el.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{
     const d=document.getElementById("panelDetails"); if(!d) return;
     const open=d.classList.toggle("hidden")===false;
+    window.__detailsOpen=open; /* the ONLY collapse/expand writer besides the scroll helper */
     b.setAttribute("aria-expanded",open?"true":"false"); b.textContent=open?"Details ▾":"Details ▸";
   });
   el.querySelectorAll("[data-scroll]").forEach(b=>b.onclick=()=>{
     /* scroll targets live inside the Details expand — open it first */
     const d=document.getElementById("panelDetails");
-    if(d&&d.classList.contains("hidden")){ d.classList.remove("hidden"); const mb=el.querySelector("[data-more]"); if(mb){ mb.setAttribute("aria-expanded","true"); mb.textContent="Details ▾"; } }
+    if(d&&d.classList.contains("hidden")){ d.classList.remove("hidden"); window.__detailsOpen=true; const mb=el.querySelector("[data-more]"); if(mb){ mb.setAttribute("aria-expanded","true"); mb.textContent="Details ▾"; } }
     const t=document.getElementById(b.dataset.scroll); if(t) setTimeout(()=>{ const rail=document.getElementById("sideRail"); if(rail&&t){ const rt=rail.getBoundingClientRect(), tt=t.getBoundingClientRect(); rail.scrollTo({top:rail.scrollTop+(tt.top-rt.top)-8, behavior:"smooth"}); } },60);
   });
   el.querySelectorAll("[data-why]").forEach(b=>b.onclick=()=>{ const hintEl=document.getElementById("panelHint"); if(hintEl){ hintEl.innerHTML=b.dataset.why; hintEl.scrollIntoView({behavior:"smooth",block:"nearest"}); } });
@@ -4703,7 +4756,20 @@ function bindChrome(el, chrome, rz){
   });
   chrome.querySelector(".fc-pin").addEventListener("click", function(){
     var s=st(); s.pinned=!s.pinned;
-    if(s.pinned&&el.id==="panel"&&window.S){ s.propId=S.sel; pinnedSnap.html=el.querySelector(".float-body")?el.querySelector(".float-body").innerHTML:""; pinnedSnap.propId=S.sel; }
+    /* PIN FIX (Dec 31): this handler used to guard on window.S — but S is a
+       let-declared script binding, so window.S is ALWAYS undefined, the
+       snapshot was never captured, and servePinnedSelection (which had the
+       same guard) returned early on every render. Pinning was dead on
+       arrival. Bare S, guarded by typeof, is the correct check. */
+    if(s.pinned&&el.id==="panel"&&typeof S!=="undefined"&&S){ s.propId=S.sel; pinnedSnap.html=el.querySelector(".float-body")?el.querySelector(".float-body").innerHTML:""; pinnedSnap.propId=S.sel; }
+    if(!s.pinned&&el.id==="panel"){
+      /* unpin: clear the snapshot, retire the alt panel, follow selection again */
+      pinnedSnap.html=""; pinnedSnap.propId=null; s.propId=null;
+      var alt0=document.getElementById("panelAlt"); if(alt0) alt0.remove();
+      saveFloat(); applyFloatState(el);
+      if(typeof S!=="undefined"&&S&&typeof render==="function") render();
+      return;
+    }
     saveFloat(); applyFloatState(el);
   });
   chrome.querySelector(".fc-collapse").addEventListener("click", function(){
@@ -4730,15 +4796,31 @@ function bindChrome(el, chrome, rz){
   });
 }
 function ensureAllChrome(){ PANELS.forEach(function(d){ ensureChrome(panelEl(d.id), d); }); }
-/* pinned property panel: keep its property; the new selection is served by an alt panel */
+/* pinned property panel: keep its property; the new selection is served by an alt panel.
+   PIN FIX (Dec 31): three defects repaired —
+   1) the guard read window.S (always undefined for a let binding), so this
+      function returned before doing anything, every render, forever;
+   2) the restored snapshot was "rebound" with bindPanel(el) — a DOM element
+      where bindPanel expects a property object, so the pinned panel's
+      buttons closed over a bogus prop (p.id === "panel");
+   3) the alt panel received raw HTML with no bindings at all (dead buttons).
+   Now: the snapshot is rebound with bindPanel(pinned property), and the alt
+   panel gets bindAltPanel — the same dispatch, scoped to the alt root. */
 function servePinnedSelection(){
-  var el=panelEl("panel"); if(!el||!window.S) return;
-  var st=floatState["panel"]; if(!st||!st.pinned||!pinnedSnap.html) return;
-  if(S.sel===pinnedSnap.propId) return;
+  var el=panelEl("panel"); if(!el||typeof S==="undefined"||!S) return;
+  var st=floatState["panel"]; if(!st||!st.pinned) return;
+  if(!pinnedSnap.html){
+    /* pin state persisted across a reload but the in-memory snapshot did
+       not: recapture it from the live panel while it still shows the
+       pinned property, so a restored pin actually holds */
+    if(st.propId!=null&&S.sel===st.propId){ var b0=el.querySelector(".float-body"); if(b0&&b0.innerHTML){ pinnedSnap.html=b0.innerHTML; pinnedSnap.propId=st.propId; } }
+    return;
+  }
+  var alt=document.getElementById("panelAlt");
+  if(S.sel===pinnedSnap.propId){ if(alt) alt.classList.add("hidden"); return; }
   var body=el.querySelector(".float-body"); if(!body) return;
   var freshHTML=body.innerHTML;
   if(freshHTML===pinnedSnap.html) return;
-  var alt=document.getElementById("panelAlt");
   if(!alt){
     alt=document.createElement("aside"); alt.id="panelAlt"; alt.className="panel floatable";
     alt.setAttribute("aria-label","Second property panel (first panel is pinned)");
@@ -4747,9 +4829,46 @@ function servePinnedSelection(){
   }
   alt.classList.remove("hidden");
   var ab=alt.querySelector(".float-body"); if(ab) ab.innerHTML=freshHTML;
-  if(window.bindPanel) { /* rebind alt buttons to the same handlers by cloning behavior: delegate clicks to main panel logic is unsafe; alt is a readable workup + Open actions live in ops bar */ }
+  var altProp=(typeof prop==="function")?prop(S.sel):null;
+  if(altProp) bindAltPanel(alt, altProp);
   body.innerHTML=pinnedSnap.html;
-  if(window.bindPanel) bindPanel(el);
+  var pinProp=(typeof prop==="function")?prop(pinnedSnap.propId):null;
+  if(pinProp&&typeof bindPanel==="function") bindPanel(pinProp);
+}
+/* bindPanel's dispatch, scoped to an arbitrary root for the alt panel —
+   every selector runs inside root, and the details toggle uses the class,
+   not the (duplicated) #panelDetails id */
+function bindAltPanel(root, p){
+  if(!root||!p) return;
+  root.querySelectorAll("[data-act]").forEach(function(b){ b.onclick=function(){ var a=b.dataset.act;
+    if(a==="contact") actContact(p.id); else if(a==="offer") actOffer(p.id); else if(a==="sign") actSign(p.id);
+    else if(a==="marketing") actMarketing(p.id); else if(a==="downflip") actTakedown(p.id,"flip"); else if(a==="downhold") actTakedown(p.id,"hold");
+    else if(a==="rehabflip") actRehab(p.id,false); else if(a==="rehabhold") actRehab(p.id,true);
+    else if(a==="rentasis"){ p.stage="rented"; p.monthsHeld=0; pushLesson("good","Tenant placed — "+p.addr,"Rent "+fmt(p.rent)+"/mo with no rehab. Lower rent, zero rehab risk. Collect it with Advance Month."); render(); }
+    else if(a==="sellflip") actSellFlip(p.id); else if(a==="sellhold") actSellHold(p.id); else if(a==="brrr") actBRRRR(p.id);
+    else if(a==="collect") advanceMonth();
+    else if(a==="next"){ var nx=S.props.find(function(q){return !q.vacant&&q.stage!=="closed"&&q.stage!=="dead";}); if(nx){ S.sel=nx.id; S.view="floor"; syncSegs(); } render(); }
+  }; });
+  root.querySelectorAll("[data-vc]").forEach(function(b){ b.onclick=function(){ startVoiceCall(p.id); }; });
+  root.querySelectorAll("[data-offer]").forEach(function(b){ b.onclick=function(){ openOfferModal(p.id); }; });
+  root.querySelectorAll("[data-boots]").forEach(function(b){ b.onclick=function(){ actBoots(p.id); }; });
+  root.querySelectorAll("[data-more]").forEach(function(b){ b.onclick=function(){
+    var d=root.querySelector(".panel-details"); if(!d) return;
+    var open=d.classList.toggle("hidden")===false;
+    b.setAttribute("aria-expanded",open?"true":"false"); b.textContent=open?"Details ▾":"Details ▸";
+  }; });
+  root.querySelectorAll("[data-assign]").forEach(function(b){ b.onclick=function(){ actAssign(p.id,Number(b.dataset.assign)); }; });
+  root.querySelectorAll("[data-fund]").forEach(function(b){ b.onclick=function(){ actFund(p.id,(p.fundKind||"flip"),b.dataset.fund); }; });
+  root.querySelectorAll("[data-fundkind]").forEach(function(b){ b.onclick=function(){ p.fundKind=b.dataset.fundkind; render(); }; });
+  root.querySelectorAll("[data-pitch]").forEach(function(b){ b.onclick=function(){ actPitch(p.id,Number(b.dataset.pitch)); }; });
+  root.querySelectorAll("[data-acceptpitch]").forEach(function(b){ b.onclick=function(){ actAcceptPitch(p.id,Number(b.dataset.acceptpitch)); }; });
+  root.querySelectorAll("[data-creative]").forEach(function(b){ b.onclick=function(){ p.creativeIntent=(p.creativeIntent===b.dataset.creative)?null:b.dataset.creative; render(); }; });
+  root.querySelectorAll("[data-selloffer]").forEach(function(b){ b.onclick=function(){ actSellFlip(p.id,b.dataset.selloffer); }; });
+  root.querySelectorAll("[data-assignopt]").forEach(function(b){ b.onclick=function(){ actAssignOption(p.id); }; });
+  root.querySelectorAll("[data-exercise]").forEach(function(b){ b.onclick=function(){ actExerciseOption(p.id); }; });
+  var sp=root.querySelector("#scopePills"); if(sp) sp.querySelectorAll("[data-scope]").forEach(function(b){ b.onclick=function(){ p.scope=b.dataset.scope; render(); }; });
+  var ep=root.querySelector("#emdPills"); if(ep) ep.querySelectorAll("[data-emd]").forEach(function(b){ b.onclick=function(){ p.emd=Number(b.dataset.emd); render(); }; });
+  var cp=root.querySelector("#clausePills"); if(cp) cp.querySelectorAll("[data-clause]").forEach(function(b){ b.onclick=function(){ p.hasClause=b.dataset.clause==="1"; render(); }; });
 }
 window.__floatAPI={
   showPanel:function(id){
@@ -4786,7 +4905,11 @@ var ACH=[
   {id:"brrrr", name:"First BRRRR", moe:"Bought, fixed, rented, refinanced. The machine works when you do.", test:function(){ return S&&S.props.some(function(p){return p.brrrDone;}); }},
   {id:"lender-friend", name:"Lender Relationship Improved", moe:"A lender likes you. Guard that like a password.", test:function(){ return S&&S.lenders&&S.lenders.some(function(l){return l.rateAdj<0;}); }},
   {id:"walk-away", name:"Clean Walk-Away", moe:"Walking away from bad math is a closing skill. Most never learn it.", test:function(){ return S&&S.props.some(function(p){ return p.stage==="dead"&&(p.deadReason||"").indexOf("walk")>=0; })||!!story._walked; }},
-  {id:"bankruptcy-back", name:"Bankruptcy Survived & Restarted", moe:"You went broke on paper and came back. Cheaper tuition than most.", test:function(){ return (S&&S.bankruptcies>0)||!!story._bankruptRestarted; }}
+  {id:"bankruptcy-back", name:"Bankruptcy Survived & Restarted", moe:"You went broke on paper and came back. Cheaper tuition than most.", test:function(){ return (S&&S.bankruptcies>0)||!!story._bankruptRestarted; }},
+  {id:"first-green", name:"First Green Month", moe:"A profitable month, in writing, on a statement. That is the whole business in one line — do it again.", test:function(){ return S&&S.fin&&S.fin.statements&&S.fin.statements.some(function(s){ return s.net>0; }); }},
+  {id:"lean-machine", name:"Lean Machine", moe:"Profit with overhead under a grand. No bloat, no theatre — just margin. I checked the statement twice.", test:function(){ return S&&S.fin&&S.fin.statements&&S.fin.statements.some(function(s){ return s.net>0&&s.overhead<1000; }); }},
+  {id:"winter-buyer", name:"Winter Buyer", moe:"Closed a wholesale in a northern winter, when the other buyers were home wrapping presents. That is the edge, taken.", test:function(){ return S&&S.wxFlags&&!!S.wxFlags.winterBuyer; }},
+  {id:"storm-chaser", name:"Storm Chaser", moe:"A storm made a mess and you made a seller whole. Fast, fair, and first — that's the only decent way to chase a storm.", test:function(){ return S&&S.wxFlags&&!!S.wxFlags.stormChaser; }}
 ];
 var STEPS=[
   {id:"contact", line:"Start with a door. Tap a house, then Call Seller — $40 buys the seller's version of the truth.", test:function(){ return S&&S.props.some(function(p){return p.contacts>0||p.stage!=="lead";}); }},
@@ -4798,6 +4921,9 @@ var STEPS=[
   {id:"takedown", line:"Funding time. Cash is clean, hard money is fast, and every route's risk is printed on its card.", test:function(){ return S&&S.props.some(function(p){return !!p.funding||["rehab","listed","rented"].indexOf(p.stage)>=0;}); }},
   {id:"brrrr", line:"Hold one, rent it, season it, then BRRRR it. That's the whole machine — you built it.", test:function(){ return S&&S.props.some(function(p){return p.brrrDone||p.stage==="rented";}); }},
   {id:"pitch", line:"Pitch the lender bench like a borrower they'll see again. Reputation is a rate cut you earn.", test:function(){ return S&&S.props.some(function(p){return p.pitches&&Object.keys(p.pitches).length>0;}); }},
+  {id:"season", line:"One more thing the amateurs ignore: seasons. Buy when it's cold and nobody's bidding — winter sellers in the northern markets are flexible because the crowd is home. Sell into the spring crowd, when every buyer wakes up at once. Florida runs backwards: winter is their crowd season, and late summer is storm season, when closings snag. The market season line rides the floor header now — read it like you read the weather.", test:function(){ return S&&S.day>20; }},
+  {id:"phone", line:"See the phone, bottom corner? That is your whole business in your pocket now. Calls, texts, email, SocioSocial — every person in this game lives in there somewhere, and each one only answers on the channels they actually use. Sellers text. Lenders email. And some sellers only exist on SocioSocial until you earn their number. Everyone in that phone is simulated — nobody real is on the other end.", test:function(){ return S&&S.phone&&!!S.phone.opened; }},
+  {id:"financials", line:"One more surface, and it runs the company: Financials. Every 30 days the books close — software, phone, rent, your crews in the field — and the statement tells you whether the deals out-earned the overhead. First statement lands at your first month-end. Watch for it.", test:function(){ return S&&S.fin&&S.fin.statements&&S.fin.statements.length>0; }},
   {id:"free", line:"You've run the whole loop. The rest of the bank is yours — I'll be here when the math gets creative.", test:function(){ return false; }}
 ];
 function award(id){
@@ -5370,7 +5496,1351 @@ bootGame=function(){
 .co-dot{width:30px;height:30px;min-height:30px;border-radius:50%;border:2px solid var(--line);padding:0}
 .co-dot.on{outline:3px solid var(--ink);outline-offset:2px}
 </style>
+<!-- ======= SMARTPHONE (Dec 31): GTA-style device overlay. The floor stays
+     alive behind it (the overlay itself never captures clicks outside the
+     device frame), one tap on the home bar puts it away, and it never
+     traps the player: Calls route into the existing Voice Call modal,
+     which sits above the phone in z-order. ======= -->
+<div id="phoneOverlay" class="phone-overlay hidden" aria-label="In-game smartphone">
+  <div class="phone-frame">
+    <div class="phone-notch" aria-hidden="true"></div>
+    <div class="phone-screen" id="phoneScreen"></div>
+    <button type="button" class="phone-home" id="phoneHomeBtn" aria-label="Put phone away"></button>
+  </div>
+</div>
+<style>
+.phone-overlay{position:fixed;inset:0;z-index:65;display:flex;justify-content:flex-end;align-items:flex-end;padding:14px calc(14px + max(env(safe-area-inset-right,0px),0px)) calc(14px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))) 14px;pointer-events:none}
+.phone-overlay.hidden{display:none!important}
+.phone-frame{pointer-events:auto;width:min(362px,94vw);height:min(730px,calc(100dvh - 28px));background:#0b0f14;border-radius:44px;padding:12px 11px 10px;box-shadow:0 30px 70px rgba(0,0,0,.55), inset 0 0 0 2px #2a3542;display:flex;flex-direction:column;gap:8px}
+.phone-notch{width:110px;height:20px;background:#0b0f14;border-radius:0 0 12px 12px;margin:-12px auto 0;position:relative;z-index:2;flex:none}
+.phone-screen{flex:1;overflow-y:auto;overscroll-behavior:contain;background:linear-gradient(170deg,#182635,#0f1a26 60%,#0c141d);color:#eef4f8;border-radius:30px;padding:14px 12px;font-family:"Barlow",sans-serif}
+.phone-home{flex:none;width:130px;height:5px;border-radius:99px;background:#5b6b7a;border:0;margin:2px auto 0;min-height:5px;padding:0;cursor:pointer}
+.ph-status{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:#c9d6e2;letter-spacing:.04em;margin-bottom:8px}
+.ph-co{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
+.ph-co b{font-family:"Baloo 2",sans-serif;font-size:17px;line-height:1.05}
+.ph-apps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:6px}
+.ph-app{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.13);border-radius:18px;padding:12px 6px 10px;color:#eef4f8;display:flex;flex-direction:column;align-items:center;gap:6px;font-weight:700;font-size:12.5px;position:relative;min-height:5.2rem}
+.ph-app .ic{font-size:26px;line-height:1}
+.ph-badge{position:absolute;top:-6px;right:-4px;background:#b3372c;color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.ph-honest{margin-top:14px;font-size:11.5px;color:#93a7ba;line-height:1.45;text-align:center}
+.ph-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.ph-head h3{margin:0;font-size:20px;color:#fff;text-transform:none;letter-spacing:0;font-family:"Baloo 2",sans-serif}
+.ph-back{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#eef4f8;border-radius:99px;padding:4px 11px;font-weight:700;font-size:12.5px;min-height:2rem}
+.ph-card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.11);border-radius:14px;padding:10px 11px;margin:8px 0;color:#eef4f8}
+.ph-card b.nm{font-size:15.5px}
+.ph-sub{font-size:12px;color:#9db0c1}
+.ph-av{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;color:#fff;font-weight:800;font-family:"Baloo 2",sans-serif;font-size:15px;flex:none}
+.ph-row{display:flex;gap:10px;align-items:flex-start}
+.ph-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.ph-chip{font-size:10.5px;font-weight:800;letter-spacing:.03em;border-radius:99px;padding:2px 8px;background:rgba(255,255,255,.12);color:#dfe9f2}
+.ph-chip.off{background:rgba(255,255,255,.04);color:#71869a;text-decoration:line-through}
+.ph-acts{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.ph-btn{background:#2456a6;border:0;color:#fff;border-radius:9px;padding:6px 11px;font-weight:700;font-size:12.5px;min-height:2rem}
+.ph-btn.sms{background:#0e6e5c}.ph-btn.mail{background:#6a4fa3}.ph-btn.dm{background:#c8501f}.ph-btn.ghost{background:rgba(255,255,255,.1)}
+.ph-btn:disabled{opacity:.4;cursor:not-allowed}
+.ph-sec{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#93a7ba;margin:14px 0 2px}
+.ph-thread{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.ph-msg{max-width:85%;padding:8px 11px;border-radius:15px;font-size:13.5px;line-height:1.4;overflow-wrap:break-word}
+.ph-msg.me{align-self:flex-end;background:#2456a6;color:#fff;border-bottom-right-radius:4px}
+.ph-msg.them{align-self:flex-start;background:rgba(255,255,255,.1);color:#eef4f8;border-bottom-left-radius:4px}
+.ph-msg .wh{display:block;font-size:10px;font-weight:700;opacity:.65;margin-top:3px}
+.ph-opts{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.ph-opt{text-align:left;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#eef4f8;border-radius:12px;padding:9px 11px;font-size:13.5px;font-weight:600;min-height:2.4rem}
+.ph-opt:hover{background:rgba(255,255,255,.13)}
+.ph-attach{display:flex;gap:9px;align-items:center;background:rgba(185,138,18,.16);border:1px solid #b98a12;border-radius:11px;padding:8px 10px;margin-top:6px;color:#f4e3ac;font-weight:700;font-size:13px;width:100%;text-align:left}
+.ph-meter{height:6px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;flex:1}
+.ph-meter i{display:block;height:100%}
+.ph-mrow{display:flex;align-items:center;gap:7px;font-size:11px;color:#9db0c1;margin-top:3px}
+.ph-post{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.11);border-radius:14px;padding:10px 11px;margin:8px 0}
+.ph-ring{text-align:center;padding:26px 10px}
+.ph-ring .ph-av{width:84px;height:84px;font-size:32px;margin:0 auto 10px;animation:phPulse 1.1s ease-in-out infinite}
+@keyframes phPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+@media (prefers-reduced-motion: reduce){.ph-ring .ph-av{animation:none}}
+.ph-empty{color:#93a7ba;font-size:13px;padding:10px 2px;line-height:1.5}
+</style>
 <div id="companyScreen" class="hidden" role="dialog" aria-modal="true" aria-label="Create your company"></div>
+
+<script>
+"use strict";
+/* ================= FINANCIALS (Dec 31, 2026) =================
+   A real business-overhead engine: every 30 game days the books close, a
+   P&L statement is produced for the whole company (all neighborhoods
+   combined), and the expense side posts to cash. Income lines are recorded
+   as the money actually lands during play (assignment fees at actAssign,
+   sale profits at actSellFlip/actSellHold, net rent per door inside
+   advanceMonth via finRentLine — the existing loan/PITI math, untouched),
+   so the statement is a record of play, not a second model.
+   ALL dollar figures below are DESIGN TARGETS (starting calibration,
+   Hayden, Dec 31, 2026) — labelled as such; no pre-existing deal mechanic,
+   value, seed, or calibration was changed to build this system.
+   State lives on S.fin, so statements persist inside every save. */
+var FIN_TGT={ /* DESIGN TARGETS */
+  software:149, phoneBase:49, phonePerCall:2, phonePerText:1, rentNet:450, presence:120,
+  va:{cost:600}, va2:{cost:950}, dialer:{cost:299},
+  bandit:{cost:150, ev:1}, mail:{cost:800, ev:3}, d4d:{cost:1200, ev:4}, ppc:{cost:1500, ev:5},
+  blastPerLead:25, activeWindowDays:60
+};
+function freshFin(){
+  return { gday:0, month:1, nextClose:30, closeDue:false, _closing:false, showStmt:null,
+    closedBase:0, active:{}, pending:{}, introShown:false,
+    svc:{va:false, va2:false, dialer:false},
+    mkt:{ bandit:{on:false, nb:null}, mail:{on:false, nbs:[]}, d4d:{on:false}, ppc:{on:false} },
+    muted:{},
+    m:{calls:0, texts:0, assignFees:0, saleProfits:0, rentNet:0, rentDetail:[]},
+    statements:[] };
+}
+function finEnsure(){ if(typeof S==="undefined"||!S) return null; if(!S.fin) S.fin=freshFin(); return S.fin; }
+/* income recorders — called from inside the existing money actions */
+function finIncomeAssign(fee){ var F=finEnsure(); if(F) F.m.assignFees+=fee; }
+function finSaleProfit(profit){ var F=finEnsure(); if(F) F.m.saleProfits+=profit; }
+function finRentLine(p, collected, expenses, maint){
+  var F=finEnsure(); if(!F) return;
+  var loan=(p.funding&&p.funding.family!=="Cash"&&p.funding.monthly)?p.funding.monthly:0;
+  var net=collected-expenses-maint-loan;
+  var ex=null; for(var i=0;i<F.m.rentDetail.length;i++){ if(F.m.rentDetail[i].addr===p.addr){ ex=F.m.rentDetail[i]; break; } }
+  if(ex){ ex.rent+=collected; ex.exp+=expenses; ex.maint+=maint; ex.loan+=loan; ex.net+=net; }
+  else F.m.rentDetail.push({addr:p.addr, rent:collected, exp:expenses, maint:maint, loan:loan, net:net});
+  F.m.rentNet+=net;
+}
+function finNoteCall(){ var F=finEnsure(); if(F) F.m.calls++; }
+function finNoteText(){ var F=finEnsure(); if(F) F.m.texts++; }
+function finClosedTotal(){ var F=finEnsure(); if(!F||typeof S==="undefined"||!S) return 0; return (F.closedBase||0)+(S.dealsClosed||0); }
+function finActiveNbs(){
+  var F=finEnsure(); if(!F) return [];
+  var out=NB.filter(function(nb){ var last=F.active[nb.id]; return last!=null&&(F.gday-last)<=FIN_TGT.activeWindowDays; });
+  if(typeof S!=="undefined"&&S&&S.mapObj&&!out.some(function(n){return n.id===S.mapId;})) out.push(S.mapObj);
+  return out;
+}
+function finUnlocked(key){
+  if(typeof __gameMode==="function"&&__gameMode()==="creative") return true;
+  if(typeof S==="undefined"||!S) return key==="bandit";
+  var c=finClosedTotal();
+  switch(key){
+    case "va": return c>=3;
+    case "va2": return c>=8;
+    case "dialer": return (S.mapsCompleted||0)>=3||c>=5;
+    case "bandit": return true;
+    case "mail": return c>=2;
+    case "d4d": return c>=5;
+    case "ppc": return (S.mapsCompleted||0)>=4||c>=10;
+  }
+  return true;
+}
+function finMilestone(key){
+  return { va:"Unlocks after 3 closed deals", va2:"Unlocks after 8 closed deals",
+    dialer:"Unlocks after Story Level 3 (or 5 closed deals in Freeplay)",
+    bandit:"Open from the start", mail:"Unlocks after 2 closed deals",
+    d4d:"Unlocks after 5 closed deals", ppc:"Unlocks after Story Level 4 (or 10 closed deals)" }[key]||"";
+}
+function finSvcOn(key){ var F=finEnsure(); return !!(F&&F.svc[key]&&finUnlocked(key)); }
+function finMktOn(key){ var F=finEnsure(); if(!F||!finUnlocked(key)) return false; if(key==="bandit") return !!F.mkt.bandit.on; if(key==="mail") return !!F.mkt.mail.on&&F.mkt.mail.nbs.length>0; return !!F.mkt[key].on; }
+function finExpenseLines(){
+  var F=finEnsure(); if(!F) return [];
+  var m=F.m, act=finActiveNbs();
+  var L=[];
+  function line(key,label,amount){ L.push({key:key, label:label, amount:amount, muted:!!F.muted[key]}); }
+  line("software","Software — CRM & tools stack",FIN_TGT.software);
+  line("phoneBase","Phone — base line",FIN_TGT.phoneBase);
+  line("phoneUse","Phone — usage, "+m.calls+" calls · "+m.texts+" texts", m.calls*FIN_TGT.phonePerCall + m.texts*FIN_TGT.phonePerText);
+  line("rent","Rent & internet — your office",FIN_TGT.rentNet);
+  line("presence","Market presence — "+act.length+" active neighborhood"+(act.length===1?"":"s")+" × "+fmt(FIN_TGT.presence), act.length*FIN_TGT.presence);
+  if(finSvcOn("va")) line("svc:va","Virtual Assistant",FIN_TGT.va.cost);
+  if(finSvcOn("va2")) line("svc:va2","Second VA — acquisitions",FIN_TGT.va2.cost);
+  if(finSvcOn("dialer")) line("svc:dialer","Autocaller / dialer",FIN_TGT.dialer.cost);
+  if(finMktOn("bandit")) line("mkt:bandit","Bandit signs — "+(nbById(F.mkt.bandit.nb||S.mapId).name),FIN_TGT.bandit.cost);
+  if(finMktOn("mail")) line("mkt:mail","Direct mail — "+F.mkt.mail.nbs.length+" neighborhood"+(F.mkt.mail.nbs.length===1?"":"s"),FIN_TGT.mail.cost*F.mkt.mail.nbs.length);
+  if(finMktOn("d4d")) line("mkt:d4d","Driving for dollars — crew",FIN_TGT.d4d.cost);
+  if(finMktOn("ppc")) line("mkt:ppc","PPC / online ads",FIN_TGT.ppc.cost);
+  /* weather/seasonality property bleed (vacant-hold heating, pipe and mold
+     events) is computed by the weather system at close and lands here */
+  if(F.m.wxLines) F.m.wxLines.forEach(function(w,i){ line("wx:"+i, w.label, w.amount); });
+  return L;
+}
+function finVar(ev, salt){
+  var F=finEnsure(); var r=seededRand(seedFor("fin|"+(F?F.month:1)+"|"+salt))();
+  var spread=Math.max(1,Math.round(ev*0.5));
+  return Math.max(0, Math.round(ev+(r*2-1)*spread));
+}
+function finMakeLead(nb, channelLabel, opts){
+  opts=opts||{};
+  var temps=genProps(nb);
+  var t=temps[Math.floor(seededRand(seedFor(nb.id+"|lead|"+uid+"|"+channelLabel+"|"+S.fin.month))()*temps.length)]||temps[0];
+  var pool={ addr:(1000+Math.floor(seededRand(seedFor(nb.id+"|addr|"+uid))()*8000))+" "+nb.streets[Math.floor(Math.random()*nb.streets.length)],
+    zone:["South","Central","North"][Math.floor(Math.random()*3)], sit:t.sit, seller:t.seller, arv:t.arv, asking:t.asking,
+    repair:t.repair, rehabNeed:t.rehabNeed, mot:opts.motBoost?clamp(t.mot+2,1,10):t.mot, rentBase:t.rentBase,
+    note:"Inbound lead from "+channelLabel+" in "+nb.name+". Marketing buys conversations, not truth — every stat starts Unknown, same as any lead." };
+  var np=makeProp(pool,0);
+  np.channel=opts.offmarket? "offmarket" : (["owner","offmarket","agent","broker"][Math.floor(seededRand(seedFor(nb.id+"|ch|"+uid))()*4)]);
+  np.agentName="A. Reyes, Realtor"; np.brokerName="M. Delgado, Broker";
+  sellerPerson(np); gatePerson(np);
+  np.source="Marketing"; np.mktChannel=channelLabel;
+  return np;
+}
+function finDeliver(nbId, count, channelLabel, opts, summary){
+  var F=finEnsure(); if(!F||count<=0) return;
+  var nb=nbById(nbId);
+  if(nbId===S.mapId){
+    var made=0;
+    while(made<count&&S.props.length<10){ S.props.push(finMakeLead(nb, channelLabel, opts)); made++; }
+    if(made>0) summary.push({nbName:nb.name, count:made, channel:channelLabel, waiting:false});
+    if(count-made>0){ if(!F.pending[nbId]) F.pending[nbId]=[]; for(var i=made;i<count;i++) F.pending[nbId].push({channel:channelLabel, opts:opts}); summary.push({nbName:nb.name, count:count-made, channel:channelLabel, waiting:true}); }
+  } else {
+    if(!F.pending[nbId]) F.pending[nbId]=[];
+    for(var j=0;j<count;j++) F.pending[nbId].push({channel:channelLabel, opts:opts});
+    summary.push({nbName:nb.name, count:count, channel:channelLabel, waiting:true});
+  }
+}
+function finGenLeads(){
+  var F=finEnsure(); if(!F) return [];
+  var summary=[], act=finActiveNbs();
+  if(finMktOn("bandit")) finDeliver(F.mkt.bandit.nb||S.mapId, finVar(FIN_TGT.bandit.ev,"bandit"), "Bandit signs", {}, summary);
+  if(finMktOn("mail")) F.mkt.mail.nbs.slice().forEach(function(nbId){ finDeliver(nbId, finVar(FIN_TGT.mail.ev,"mail|"+nbId), "Direct mail", {}, summary); });
+  if(finMktOn("d4d")&&act.length){ var n4=finVar(FIN_TGT.d4d.ev,"d4d"); for(var i=0;i<n4;i++) finDeliver(act[i%act.length].id, 1, "Driving for dollars", {offmarket:true}, summary); }
+  if(finMktOn("ppc")&&act.length){ var n5=finVar(FIN_TGT.ppc.ev,"ppc"); for(var j=0;j<n5;j++) finDeliver(act[j%act.length].id, 1, "PPC ads", {motBoost:true}, summary); }
+  /* merge duplicate summary rows */
+  var merged=[], seen={};
+  summary.forEach(function(s){ var k=s.nbName+"|"+s.channel+"|"+s.waiting; if(seen[k]) seen[k].count+=s.count; else { seen[k]=s; merged.push(s); } });
+  return merged;
+}
+function finBuildStatement(){
+  var F=finEnsure(), m=F.m;
+  var lines=finExpenseLines();
+  var posted=lines.reduce(function(a,l){ return a+(l.muted?0:l.amount); },0);
+  var totalIncome=m.assignFees+m.saleProfits+m.rentNet;
+  var top=lines.filter(function(l){return !l.muted&&l.amount>0;}).slice().sort(function(a,b){return b.amount-a.amount;}).slice(0,3)
+    .map(function(l){ return l.label.split(" — ")[0]+" "+fmt(l.amount); }).join(", ");
+  return { n:F.month, span:"Company days "+(F.nextClose-29)+"–"+F.nextClose,
+    assign:m.assignFees, sales:m.saleProfits, rentNet:m.rentNet, rentDetail:m.rentDetail.slice(),
+    calls:m.calls, texts:m.texts, lines:lines, totalIncome:totalIncome, posted:posted, overhead:posted,
+    net:totalIncome-posted, cashAfter:S.cash-posted, topLines:top||"no expense lines",
+    activeNames:finActiveNbs().map(function(n){return n.name;}).join(", "), leads:[] };
+}
+function finClose(){
+  var F=finEnsure(); if(!F||F._closing) return;
+  F._closing=true;
+  try{
+    while(F.gday>=F.nextClose){
+      var stmt=finBuildStatement();
+      stmt.leads=finGenLeads();
+      F.statements.push(stmt);
+      F.month++; F.nextClose+=30;
+      F.m={calls:0, texts:0, assignFees:0, saleProfits:0, rentNet:0, rentDetail:[]};
+      S.cash-=stmt.posted; /* expenses post to cash; income already landed as it was earned */
+      if(F.statements.length===1&&!F.showStmt) F.showStmt=stmt.n;
+      else if(stmt.net<0&&!F.showStmt) F.showStmt=stmt.n;
+      if(S.cash<0&&__gameMode()!=="creative"){
+        S.autopsy.push("Month "+stmt.n+" — the overhead posted "+fmt(stmt.posted)+" and took the company under. Biggest lines: "+stmt.topLines+". The full statement is filed in Financials.");
+        F._closing=false; F.closeDue=false;
+        render();
+        checkEnd(); /* the existing bankruptcy / autopsy path — Moe reads the statement back from the autopsy */
+        return;
+      }
+      var leadN=stmt.leads.reduce(function(a,l){return a+l.count;},0);
+      pushLesson(stmt.net>=0?"good":"bad","Month "+stmt.n+" closed — net "+(stmt.net>=0?"+":"")+fmt(stmt.net),
+        "Income "+fmt(stmt.totalIncome)+" against "+fmt(stmt.posted)+" of overhead. Statement filed in Financials."+(leadN?" "+leadN+" marketing lead(s) arrived with the new month.":""));
+    }
+  }catch(e){ if(window.console) console.warn("finClose", e); }
+  F._closing=false; F.closeDue=false;
+  render();
+  if(F.showStmt){ var st=null; for(var i=0;i<F.statements.length;i++) if(F.statements[i].n===F.showStmt) st=F.statements[i]; F.showStmt=null; if(st) finShowStatement(st); }
+}
+function finStmtHTML(st){
+  function row(label, amt, cls){ return "<tr"+(cls?" class='"+cls+"'":"")+" ><td>"+label+"</td><td class='num'>"+fmt(amt)+"</td></tr>"; }
+  var h="<table class='stmt'><tr><th>Income</th><th class='num'></th></tr>"
+    +row("Assignment fees collected", st.assign)
+    +row("Flip &amp; hold sale profits", st.sales)
+    +row("Net rental cash flow — holds", st.rentNet);
+  st.rentDetail.forEach(function(d){ h+="<tr class='sub'><td>· "+d.addr+" — rent "+fmt(d.rent)+" − expenses "+fmt(d.exp)+" − maintenance "+fmt(d.maint)+" − loan "+fmt(d.loan)+"</td><td class='num'>"+fmt(d.net)+"</td></tr>"; });
+  h+=row("Total income", st.totalIncome, "tot");
+  h+="<tr><th>Expenses</th><th class='num'></th></tr>";
+  st.lines.forEach(function(l){ h+=row(l.label+(l.muted?" <span class='muted-note'>(muted — not posted)</span>":""), l.muted?0:l.amount); });
+  h+=row("Total overhead", st.posted, "tot");
+  h+="<tr class='tot "+(st.net>=0?"netpos":"netneg")+"'><td>Net — Month "+st.n+"</td><td class='num'>"+(st.net>=0?"+":"")+fmt(st.net)+"</td></tr></table>"
+    +"<p class='small muted' style='margin-top:6px'>Cash after posting: "+fmt(st.cashAfter)+" · Active neighborhoods: "+st.activeNames+"."
+    +(st.leads&&st.leads.length? " Marketing delivered: "+st.leads.map(function(l){ return l.count+" via "+l.channel+" in "+l.nbName+(l.waiting?" (waiting on that floor)":""); }).join("; ")+"." : "")
+    +" All figures are the game's design-target calibration.</p>"
+    +(st.seasonNote?"<p class='small muted'>Market season: "+st.seasonNote+"</p>":"");
+  return h;
+}
+function finShowStatement(st){
+  if(window.__anyModalOpen&&__anyModalOpen()) return; /* never stack on another modal — the statement waits in Financials */
+  var ov=document.getElementById("finModal");
+  if(!ov){ ov=document.createElement("div"); ov.id="finModal"; ov.className="vc-overlay"; ov.style.zIndex="96"; ov.innerHTML="<div class='vc-box' id='finBox'></div>"; document.body.appendChild(ov); }
+  var co=(typeof loadCompany==="function")?loadCompany():null;
+  var coName=co?co.name:"Your company";
+  var moeLine;
+  var F=finEnsure();
+  if(st.n===1){
+    moeLine="First statement, first truth: "+coName+" is a business, not a piggy bank. Every month I close these books — deals on one side, the cost of existing on the other. Read it before you spend another dollar.";
+    if(__gameMode()==="story"&&F&&!F.introShown){ F.introShown=true; moeLine+=" This page is Financials — it lives on the bottom tab bar from here on: running lines all month, every past statement, and the switches for your VA, your dialer, and your marketing. Overhead posts the day the month closes. If it ever takes you under zero, I read the statement back at the autopsy — so keep the top lines small and the income lines honest."; }
+  } else if(st.net<0){
+    moeLine="Red month. Autopsy in miniature: "+st.topLines+" — that's what ate you. The deals didn't fail you; the cost of existing did. Cut a line, or close bigger. Those are the only two levers and you know it.";
+  } else {
+    moeLine="Green month — "+fmt(st.net)+" clear after every bill. That's the whole game, in one line of arithmetic.";
+  }
+  document.getElementById("finBox").innerHTML=moeHTML(moeLine)
+    +"<h2 style='margin:0 0 2px;font-size:26px'>Statement — Month "+st.n+"</h2>"
+    +"<p class='small muted'>"+coName+" · All neighborhoods combined · "+st.span+"</p>"
+    +finStmtHTML(st)
+    +"<div style='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px'><button class='btn primary' id='finStmtFin'>Open Financials</button><button class='btn' id='finStmtClose'>Back to the floor</button></div>";
+  ov.classList.add("open");
+  document.getElementById("finStmtClose").onclick=function(){ ov.classList.remove("open"); };
+  document.getElementById("finStmtFin").onclick=function(){ ov.classList.remove("open"); S.view="financials"; render(); };
+}
+/* ---------- Financials page ---------- */
+function finToggleSvc(key){ var F=finEnsure(); if(!F||!finUnlocked(key)) return; F.svc[key]=!F.svc[key]; render(); }
+function finToggleMkt(key){ var F=finEnsure(); if(!F||!finUnlocked(key)) return;
+  if(key==="bandit"){ F.mkt.bandit.on=!F.mkt.bandit.on; if(F.mkt.bandit.on&&!F.mkt.bandit.nb) F.mkt.bandit.nb=S.mapId; }
+  else if(key==="mail"){ F.mkt.mail.on=!F.mkt.mail.on; if(F.mkt.mail.on&&!F.mkt.mail.nbs.length) F.mkt.mail.nbs=[S.mapId]; }
+  else F.mkt[key].on=!F.mkt[key].on;
+  render();
+}
+function finBlast(){
+  var F=finEnsure(); if(!F||!finSvcOn("dialer")) return;
+  var targets=S.props.filter(function(p){ return !p.vacant&&(p.stage==="lead"||p.stage==="contacting"); }).slice(0,5);
+  if(!targets.length){ pushLesson("","Blast contact — nobody to dial","No fresh leads on this floor right now. The dialer bills nobody for silence."); render(); return; }
+  var total=FIN_TGT.blastPerLead*targets.length;
+  if(S.cash<total){ pushLesson("bad","Blast costs "+fmt(total),targets.length+" lines at "+fmt(FIN_TGT.blastPerLead)+" a lead — you have "+fmt(S.cash)+"."); render(); return; }
+  spend(total); advanceDays(1);
+  targets.forEach(function(p){
+    p.contacts++; F.m.calls++;
+    if(p.stage==="lead") p.stage="contacting";
+    if(p.contacts===1){ askStat(p,"sit"); askStat(p,"repair"); }
+    else if(p.contacts===2){ askStat(p,"mot"); askStat(p,"arv"); }
+    else { askStat(p,"sit"); askStat(p,"repair"); askStat(p,"mot"); askStat(p,"arv"); }
+    if(p.contacts>=CLASS_INFO[S.mapObj.cls].contactNeed&&p.stage==="contacting") p.stage="ready";
+  });
+  pushLesson("good","Blast contact — "+targets.length+" leads dialled", targets.map(function(p){return p.addr;}).join(", ")+" — "+fmt(FIN_TGT.blastPerLead)+" a lead against the standard "+fmt(40)+", off the VA-screened list. Simulated. Real outreach has real rules.");
+  render();
+}
+function svcRowHTML(key, name, cost, fx){
+  var F=finEnsure(), un=finUnlocked(key), on=finSvcOn(key);
+  return "<div class='svc-row"+(un?"":" locked")+"'><div class='svc-head'><b>"+name+"</b><span class='svc-cost'>"+fmt(cost)+"/mo</span></div>"
+    +"<div class='svc-fx'>"+fx+"</div>"
+    +(un? "<div style='margin-top:7px'><button class='tgl"+(on?" on":"")+"' data-svc='"+key+"'>"+(on?"On — tap to stop":"Off — tap to start")+"</button></div>"
+       : "<div class='svc-lock'>🔒 "+finMilestone(key)+"</div>")
+    +(key==="dialer"&&on? "<div class='fin-guardrail'>Moe: “Practice only — the dialer never touches Assign-It rules.”<br><b>Simulated. Real outreach has real rules.</b></div><button class='btn primary small' id='btnBlast'>Blast contact — up to 5 leads · "+fmt(FIN_TGT.blastPerLead)+"/lead</button>":"")
+    +"</div>";
+}
+function mktRowHTML(key, name, costLabel, fx, extra){
+  var F=finEnsure(), un=finUnlocked(key), on=finMktOn(key);
+  return "<div class='svc-row"+(un?"":" locked")+"'><div class='svc-head'><b>"+name+"</b><span class='svc-cost'>"+costLabel+"</span></div>"
+    +"<div class='svc-fx'>"+fx+"</div>"
+    +(un? "<div style='margin-top:7px'><button class='tgl"+(on?" on":"")+"' data-mkt='"+key+"'>"+(on?"On — tap to stop":"Off — tap to start")+"</button></div>"+(extra||"")
+       : "<div class='svc-lock'>🔒 "+finMilestone(key)+"</div>")
+    +"</div>";
+}
+function nbPickHTML(kind){
+  var F=finEnsure(), act=finActiveNbs();
+  if(kind==="bandit"){
+    return "<div class='nb-pick'>"+act.map(function(nb){ var on=(F.mkt.bandit.nb||S.mapId)===nb.id; return "<button data-banditnb='"+nb.id+"' class='"+(on?"on":"")+"'>"+nb.name+"</button>"; }).join("")+"</div><p class='small muted'>Signs run in one active neighborhood — tap to choose.</p>";
+  }
+  return "<div class='nb-pick'>"+act.map(function(nb){ var on=F.mkt.mail.nbs.indexOf(nb.id)>=0; return "<button data-mailnb='"+nb.id+"' class='"+(on?"on":"")+"'>"+(on?"✓ ":"")+nb.name+"</button>"; }).join("")+"</div><p class='small muted'>Mail runs per chosen neighborhood at "+fmt(FIN_TGT.mail.cost)+" each — tap to add or remove.</p>";
+}
+function renderFinancials(){
+  var body=document.getElementById("finBody"); if(!body||typeof S==="undefined"||!S) return;
+  var F=finEnsure(); if(!F) return;
+  var meta=document.getElementById("finMeta");
+  var co=(typeof loadCompany==="function")?loadCompany():null;
+  var mode=__gameMode();
+  if(meta) meta.textContent=(co?co.name+" · ":"")+"Month "+F.month+" · day "+((F.gday%30)+1)+" of 30 · "+F.statements.length+" statement(s) filed";
+  var lines=finExpenseLines();
+  var projPosted=lines.reduce(function(a,l){return a+(l.muted?0:l.amount);},0);
+  var projIncome=F.m.assignFees+F.m.saleProfits+F.m.rentNet;
+  var creative=mode==="creative";
+  var h="<p class='small muted'>The company is a business, not a cash pile. Every 30 days the books close: income on one side, the cost of existing on the other, and the expense side posts to cash. Lines marked as design targets are the game's starting calibration.</p>";
+  if(creative) h+="<div class='fin-guard'>Creative mode: the statement still computes in full, but overhead can never bankrupt you — and any line can be muted below.</div>";
+  h+="<div class='fin-sec'><h3>This month — running</h3><table class='stmt'>"
+    +"<tr><td>Assignment fees collected</td><td class='num'>"+fmt(F.m.assignFees)+"</td></tr>"
+    +"<tr><td>Flip &amp; hold sale profits</td><td class='num'>"+fmt(F.m.saleProfits)+"</td></tr>"
+    +"<tr><td>Net rental cash flow (holds)</td><td class='num'>"+fmt(F.m.rentNet)+"</td></tr>"
+    +"<tr><td>Phone usage so far — "+F.m.calls+" calls · "+F.m.texts+" texts</td><td class='num'>"+fmt(F.m.calls*FIN_TGT.phonePerCall+F.m.texts*FIN_TGT.phonePerText)+"</td></tr>"
+    +"<tr class='tot'><td>Projected overhead at close</td><td class='num'>"+fmt(projPosted)+"</td></tr>"
+    +"<tr class='tot "+(projIncome-projPosted>=0?"netpos":"netneg")+"'><td>Projected net</td><td class='num'>"+(projIncome-projPosted>=0?"+":"")+fmt(projIncome-projPosted)+"</td></tr></table>"
+    +"<table class='stmt' style='margin-top:6px'>"+lines.map(function(l){
+        return "<tr class='sub'><td>"+l.label+"</td><td class='num'>"+(l.muted?"muted · ": "")+fmt(l.amount)+"</td>"
+        +(creative? "<td style='width:86px'><button class='tgl' data-mute='"+l.key+"'>"+(l.muted?"Unmute":"Mute")+"</button></td>":"")+"</tr>";
+      }).join("")+"</table></div>";
+  h+="<div class='fin-sec'><h3>Services — your bench</h3>"
+    +svcRowHTML("va","Virtual Assistant",FIN_TGT.va.cost,"Follow-up touches on stale leads happen automatically — sellers go cold slower. When a seller would have gone cold on a call, your VA's touch saves the lead about half the time, and you see it happen.")
+    +svcRowHTML("va2","Second VA — Acquisitions",FIN_TGT.va2.cost,"VA pre-screening drops seller contact calls from "+fmt(40)+" to "+fmt(30)+" — the $10 difference lands back in your cash on every call.")
+    +svcRowHTML("dialer","Autocaller / Dialer",FIN_TGT.dialer.cost,"Unlocks Blast contact: dial up to 5 fresh leads at once at "+fmt(FIN_TGT.blastPerLead)+" a lead against the standard "+fmt(40)+".")
+    +"</div>";
+  h+="<div class='fin-sec'><h3>Marketing — the engine, not a tax</h3>"
+    +mktRowHTML("bandit","Bandit signs",fmt(FIN_TGT.bandit.cost)+"/mo","About "+FIN_TGT.bandit.ev+" inbound lead a month in one chosen active neighborhood.", F.mkt.bandit.on?nbPickHTML("bandit"):"")
+    +mktRowHTML("mail","Direct mail",fmt(FIN_TGT.mail.cost)+"/mo per neighborhood","About "+FIN_TGT.mail.ev+" inbound leads a month in each chosen neighborhood.", F.mkt.mail.on?nbPickHTML("mail"):"")
+    +mktRowHTML("d4d","Driving for dollars — crew",fmt(FIN_TGT.d4d.cost)+"/mo","About "+FIN_TGT.d4d.ev+" inbound leads a month across your active neighborhoods, weighted to off-market quality.")
+    +mktRowHTML("ppc","PPC / online ads",fmt(FIN_TGT.ppc.cost)+"/mo","About "+FIN_TGT.ppc.ev+" inbound leads a month, weighted to motivated sellers.")
+    +"<p class='small muted'>Inbound leads land on the floor and the Pipeline of their neighborhood with a Marketing source tag, stats Unknown — marketing buys conversations, not truth. Turning a channel off stops both its cost and its leads at the next close.</p></div>";
+  h+="<div class='fin-sec'><h3>Past statements</h3>";
+  if(!F.statements.length) h+="<p class='muted'>No closed months yet. Your first statement lands at company day 30.</p>";
+  else h+=F.statements.slice().reverse().map(function(st){
+    return "<div class='stmt-card'><button data-stmt='"+st.n+"'><span>Month "+st.n+" — "+st.span+"</span><span style='color:"+(st.net>=0?"var(--teal)":"var(--red)")+"'>"+(st.net>=0?"+":"")+fmt(st.net)+"</span></button>"
+      +"<div class='stmt-detail hidden' id='stmtDetail"+st.n+"'>"+finStmtHTML(st)+"</div></div>";
+  }).join("");
+  h+="</div>";
+  body.innerHTML=h;
+  body.querySelectorAll("[data-svc]").forEach(function(b){ b.onclick=function(){ finToggleSvc(b.dataset.svc); }; });
+  body.querySelectorAll("[data-mkt]").forEach(function(b){ b.onclick=function(){ finToggleMkt(b.dataset.mkt); }; });
+  body.querySelectorAll("[data-mute]").forEach(function(b){ b.onclick=function(){ var F2=finEnsure(); F2.muted[b.dataset.mute]=!F2.muted[b.dataset.mute]; render(); }; });
+  body.querySelectorAll("[data-banditnb]").forEach(function(b){ b.onclick=function(){ finEnsure().mkt.bandit.nb=b.dataset.banditnb; render(); }; });
+  body.querySelectorAll("[data-mailnb]").forEach(function(b){ b.onclick=function(){ var F3=finEnsure(); var i=F3.mkt.mail.nbs.indexOf(b.dataset.mailnb); if(i>=0) F3.mkt.mail.nbs.splice(i,1); else F3.mkt.mail.nbs.push(b.dataset.mailnb); render(); }; });
+  body.querySelectorAll("[data-stmt]").forEach(function(b){ b.onclick=function(){ var d=document.getElementById("stmtDetail"+b.dataset.stmt); if(d) d.classList.toggle("hidden"); }; });
+  var bb=document.getElementById("btnBlast"); if(bb) bb.onclick=finBlast;
+}
+/* ---------- wiring: wraps around the existing actions (no mechanics changed) ---------- */
+var _finAdvanceDays=advanceDays;
+advanceDays=function(n){
+  _finAdvanceDays(n);
+  var F=finEnsure(); if(!F) return;
+  F.gday+=n;
+  if(typeof S!=="undefined"&&S) F.active[S.mapId]=F.gday;
+  if(F.gday>=F.nextClose) F.closeDue=true;
+  if(typeof phDeliver==="function") phDeliver();
+};
+var _finActContact=actContact;
+actContact=function(id){
+  var p=(typeof prop==="function")?prop(id):null;
+  var before=p?p.contacts:0, stageBefore=p?p.stage:null;
+  _finActContact(id);
+  var F=finEnsure(); if(!F||!p) return;
+  if(p.contacts>before){
+    F.m.calls++;
+    if(finSvcOn("va2")) S.cash+=10; /* VA pre-screening: the $40 call nets to $30 */
+    if(finSvcOn("va")&&p.stage==="dead"&&p.deadReason==="Seller went cold"&&stageBefore!=="dead"){
+      var r=seededRand(seedFor(p.addr+"|va-save|"+S.day))();
+      if(r<0.5){
+        p.stage=(stageBefore==="lead")?"contacting":stageBefore; p.deadReason="";
+        if(S.autopsy&&S.autopsy.length&&S.autopsy[S.autopsy.length-1].indexOf(p.addr)===0) S.autopsy.pop();
+        pushLesson("good","VA save — "+p.addr,"Your virtual assistant's follow-up touch landed before the trail went cold — the seller stayed in play. That is the VA earning its keep, in the open.");
+        render();
+      }
+    }
+  }
+};
+var _finStartMap=startMap;
+startMap=function(mapId, fresh){
+  var Fold=finEnsure();
+  if(Fold&&typeof S!=="undefined"&&S) Fold.closedBase=(Fold.closedBase||0)+(S.dealsClosed||0);
+  _finStartMap(mapId, fresh);
+  var F=finEnsure(); if(!F) return;
+  F.active[S.mapId]=F.gday;
+  var pend=F.pending[mapId];
+  if(pend&&pend.length){
+    var specs=pend.slice(); F.pending[mapId]=[];
+    var made=0;
+    specs.forEach(function(sp){ if(S.props.length<10){ S.props.push(finMakeLead(S.mapObj, sp.channel, sp.opts||{})); made++; } else F.pending[mapId].push(sp); });
+    if(made) pushLesson("","Marketing leads waiting — "+S.mapObj.name, made+" inbound lead(s) from your marketing were holding for this floor and are on it now, tagged Marketing. Stats Unknown — work them like any lead.");
+    render();
+  }
+};
+var _finNewCampaign=newCampaign;
+newCampaign=function(){ _finNewCampaign(); if(typeof S!=="undefined"&&S){ S.fin=freshFin(); S.fin.active[S.mapId]=0; if(S.phone) S.phone=null; } };
+var _finRender=render;
+render=function(){
+  _finRender();
+  if(typeof S==="undefined"||!S) return;
+  var fv=document.getElementById("financialsView"); if(fv) fv.classList.toggle("hidden", S.view!=="financials");
+  if(S.view==="financials") renderFinancials();
+  var F=finEnsure();
+  if(F&&F.closeDue&&!F._closing&&!S.finished) finClose();
+};
+var _finRenderOps=renderOps;
+renderOps=function(){
+  _finRenderOps();
+  var ops=document.getElementById("ops"); if(!ops||typeof S==="undefined"||!S) return;
+  var fundBtn=ops.querySelector("[data-tab='funding']"); if(!fundBtn||ops.querySelector("[data-tab='financials']")) return;
+  var F=finEnsure(); if(!F) return;
+  var lines=finExpenseLines();
+  var proj=(F.m.assignFees+F.m.saleProfits+F.m.rentNet)-lines.reduce(function(a,l){return a+(l.muted?0:l.amount);},0);
+  var btn=document.createElement("button");
+  btn.className="tab t-fin"+(S.view==="financials"?" on":""); btn.dataset.tab="financials";
+  btn.innerHTML="<b>Financials</b><span>Month "+F.month+"</span><small>"+(proj>=0?"+":"")+fmt(proj)+" projected · "+F.statements.length+" filed</small>";
+  btn.onclick=function(){ S.view="financials"; if(typeof syncSegs==="function") syncSegs(); render(); };
+  fundBtn.insertAdjacentElement("afterend", btn);
+};
+var _finRenderPortfolio=renderPortfolio;
+renderPortfolio=function(){
+  _finRenderPortfolio();
+  var F=finEnsure(); if(!F) return;
+  var pb=document.getElementById("portBody"); if(!pb) return;
+  var det=F.m.rentDetail, last=F.statements.length?F.statements[F.statements.length-1]:null;
+  var rows=det.length?det:(last?last.rentDetail:[]);
+  if(!rows||!rows.length) return;
+  var div=document.createElement("div");
+  div.innerHTML="<h3 class='cond' style='font-size:17px;margin:14px 0 4px'>Net rent — "+(det.length?"this month so far":"last closed month")+", per door</h3>"
+    +"<table class='port'><thead><tr><th>Property</th><th class='num'>Rent in</th><th class='num'>Expenses</th><th class='num'>Maintenance</th><th class='num'>Loan payment</th><th class='num'>Net</th></tr></thead><tbody>"
+    +rows.map(function(d){ return "<tr><td data-l='Property'><b>"+d.addr+"</b></td><td class='num' data-l='Rent in'>"+fmt(d.rent)+"</td><td class='num' data-l='Expenses'>"+fmt(d.exp)+"</td><td class='num' data-l='Maintenance'>"+fmt(d.maint)+"</td><td class='num' data-l='Loan'>"+fmt(d.loan)+"</td><td class='num' data-l='Net' style='color:"+(d.net>=0?"var(--teal)":"var(--red)")+"'><b>"+fmt(d.net)+"</b></td></tr>"; }).join("")
+    +"</tbody></table><p class='small muted'>The same settlement the P&amp;L totals in Financials — rent minus the property's loan payment and its maintenance/vacancy events, from the game's one loan model.</p>";
+  pb.appendChild(div);
+};
+var _finBoot=bootGame;
+bootGame=function(){
+  _finBoot();
+  var fv=document.getElementById("financialsView"), rail=document.getElementById("sideRail");
+  if(fv&&rail&&fv.parentElement!==rail) rail.appendChild(fv);
+};
+</script>
+
+<script>
+"use strict";
+/* ================= THE PHONE (Dec 31, 2026) =================
+   A GTA-style smartphone overlay: the floor stays alive behind it, one tap
+   on the home bar puts it away, and it never traps the player. Apps:
+   Calls (the existing Voice Call engine, reframed — ringing screen, live
+   mood, score card filed into the call log), Messages (SMS threads, $1 a
+   text on the Financials phone line, async replies), Email (formal chains,
+   lender pitches, paperwork echoes with document cards), SocioSocial (the
+   in-game social platform — feed, company page, DMs, and leads who live
+   ONLY there until they share a number), Contacts (one record per person,
+   many doors — the same people the pipeline already tracks).
+   Channel sense: sellers skew calls/texts, agents email/calls, lenders
+   live in email, FSBO posters live in SocioSocial until they share a
+   number. The UI shows the channels each person actually has and greys
+   the rest with the reason. Everyone in this phone is simulated. */
+function freshPhone(){
+  return { opened:false, log:[], threads:{}, emails:[], pending:[], seeded:false,
+    badges:{sms:0, email:0, dm:0},
+    socio:{ followers:18, posts:[], leads:[], mapId:null, posted:0 } };
+}
+function phEnsure(){
+  if(typeof S==="undefined"||!S) return null;
+  if(!S.phone) S.phone=freshPhone();
+  var P=S.phone;
+  if(!P.seeded){
+    P.seeded=true;
+    /* lender intro emails — the bench writes first, like real lenders do */
+    LENDER_DEFS.slice(0,2).forEach(function(d,i){
+      P.emails.push({ id:"seed-lender-"+i, kind:"lender", lenderIdx:i, from:d.name, subject:"Bench intro — capital for your next takedown",
+        msgs:[{from:"them", day:1, text:"We fund investors in markets like yours. When you have a contract that needs private money, pitch us right here in email — terms move with your track record. — "+d.name}], unread:true, attach:null });
+    });
+    var ag=(typeof AGENT_NAMES!=="undefined"&&AGENT_NAMES[0])||"K. Brennan, Realtor";
+    P.emails.push({ id:"seed-agent", kind:"agent", from:ag, subject:"New listings hit my desk first",
+      msgs:[{from:"them", day:1, text:"Heads up: my listed sellers expect professional, fundable offers — insults don't get presented. Bring real numbers and we'll get along. — "+ag}], unread:true, attach:null });
+    P.badges.email=P.emails.filter(function(e){return e.unread;}).length;
+  }
+  if(P.socio.mapId!==S.mapId){
+    P.socio.mapId=S.mapId;
+    P.socio.leads=phSeedSocioLeads();
+  }
+  return P;
+}
+function phSeedSocioLeads(){
+  var nb=S.mapObj, temps=genProps(nb), out=[];
+  [1,4].forEach(function(ti,k){
+    var t=temps[ti%temps.length]; if(!t) return;
+    out.push({ lid:"soc-"+nb.id+"-"+k, name:t.seller, template:t, rap:30+k*8, numberEarned:false, converted:false,
+      post:(k===0? "Thinking about selling my place on "+t.addr.split(" ").slice(1).join(" ")+". Tired of the upkeep. Not listing with anyone yet — convince me."
+                 : "Anyone actually buying houses around "+nb.name+" or is it all talk? Mine needs work and I don't want strangers traipsing through it every weekend.") });
+  });
+  return out;
+}
+function phAvatar(name, size){
+  var colors=["#c8501f","#0e6e5c","#2456a6","#b98a12","#6a4fa3","#7a2e3a","#33506e"];
+  var h=0; for(var i=0;i<name.length;i++) h=(h*31+name.charCodeAt(i))>>>0;
+  return "<span class='ph-av' style='background:"+colors[h%colors.length]+(size?";width:"+size+"px;height:"+size+"px;font-size:"+Math.round(size*0.38)+"px":"")+"'>"+initials(name)+"</span>";
+}
+/* who can be reached how — the channel-sense rules, in one place */
+function phChannels(entry){
+  var no=function(why){ return {ok:false, why:why}; }, yes={ok:true, why:""};
+  switch(entry.kind){
+    case "seller": return { call:entry.hasNumber?yes:no("No number yet — win it in SocioSocial"), sms:entry.hasNumber?yes:no("No number yet — win it in SocioSocial"), email:no("No email on file — sellers here run on calls and texts"), dm:no("Not a SocioSocial contact") };
+    case "agent": return { call:yes, sms:yes, email:yes, dm:no("Not a SocioSocial contact") };
+    case "broker": return { call:yes, sms:no("Brokers keep it formal — email or a call"), email:yes, dm:no("Not a SocioSocial contact") };
+    case "buyer": return { call:no("Work buyers from a property's panel — that's where their max lives"), sms:no("Buyers take email and calls from the deal panel"), email:yes, dm:no("Not a SocioSocial contact") };
+    case "lender": return { call:no("Lenders live in email — pitch in the thread"), sms:no("Lenders live in email — pitch in the thread"), email:yes, dm:no("Not a SocioSocial contact") };
+    case "socio": return { call:no("No number yet — win it in SocioSocial"), sms:no("No number yet — win it in SocioSocial"), email:no("No email — SocioSocial only, for now"), dm:yes };
+  }
+  return { call:no("—"), sms:no("—"), email:no("—"), dm:no("—") };
+}
+function phContacts(){
+  var out=[], seen={};
+  (S.buyers||[]).forEach(function(b,i){ out.push({kind:"buyer", key:"buyer:"+b.name, name:b.name, role:"Buyer", sub:"Buys "+b.zones.join(", ")+" · max factor "+b.factor, propId:null}); });
+  (S.props||[]).forEach(function(p){
+    if(p.vacant) return;
+    var sp=sellerPerson(p), gp=gatePerson(p);
+    if(!seen[sp.key]){ seen[sp.key]=1; out.push({kind:"seller", key:sp.key, name:sp.name, role:"Seller", sub:p.addr+" · "+stageLabel(p), propId:p.id, person:sp, hasNumber:true}); }
+    if(gp.key!==sp.key&&!seen[gp.key]){ seen[gp.key]=1; out.push({kind:gp.role==="Agent"?"agent":"broker", key:gp.key, name:gp.name, role:gp.role, sub:p.addr+" · "+CHANNELS[p.channel].label, propId:p.id, person:gp, hasNumber:true}); }
+  });
+  LENDER_DEFS.forEach(function(d,i){ var st=S.lenders?S.lenders[i]:null; out.push({kind:"lender", key:"lender:"+i, name:d.name, role:"Lender", sub:d.arch+" · capital "+(st?fmt(st.capital):fmt(d.capital)), propId:null, lenderIdx:i}); });
+  var P=phEnsure();
+  (P?P.socio.leads:[]).forEach(function(l){ if(!l.converted) out.push({kind:"socio", key:"socio:"+l.lid, name:l.name, role:"SocioSocial lead", sub:"DM only — no number yet", propId:null, socio:l}); });
+  return out;
+}
+var phUI={app:"home", key:null, emailId:null};
+function phOpen(app){
+  var P=phEnsure(); if(!P) return;
+  P.opened=true;
+  phUI.app=app||"home";
+  document.getElementById("phoneOverlay").classList.remove("hidden");
+  phRender();
+}
+function phClose(){ document.getElementById("phoneOverlay").classList.add("hidden"); }
+function phBadgeTotal(){ var P=phEnsure(); if(!P) return 0; return (P.badges.sms||0)+(P.badges.email||0)+(P.badges.dm||0); }
+function phHead(title){
+  return "<div class='ph-head'><button class='ph-back' id='phBack'>‹ Apps</button><h3>"+title+"</h3></div>";
+}
+function phStatusBar(){
+  var co=(typeof loadCompany==="function")?loadCompany():null;
+  var t=(typeof phClockLine==="function")?phClockLine():"Day "+S.day;
+  return "<div class='ph-status'><span>"+t+"</span><span>ASSIGNED OS</span></div>"
+    +(co?"<div class='ph-co'>"+logoSVG(co,30)+"</div>":"<div class='ph-co'><b>Your company</b></div>");
+}
+function phRender(){
+  var scr=document.getElementById("phoneScreen"); if(!scr||typeof S==="undefined"||!S) return;
+  var P=phEnsure(); if(!P) return;
+  if(phUI.app==="home"){
+    var b=phBadgeTotal();
+    scr.innerHTML=phStatusBar()
+      +"<div class='ph-apps'>"
+      +"<button class='ph-app' data-app='calls'><span class='ic'>📞</span>Calls</button>"
+      +"<button class='ph-app' data-app='sms'><span class='ic'>💬</span>Messages"+(P.badges.sms?"<span class='ph-badge'>"+P.badges.sms+"</span>":"")+"</button>"
+      +"<button class='ph-app' data-app='email'><span class='ic'>✉️</span>Email"+(P.badges.email?"<span class='ph-badge'>"+P.badges.email+"</span>":"")+"</button>"
+      +"<button class='ph-app' data-app='socio'><span class='ic'>🌐</span>SocioSocial"+(P.badges.dm?"<span class='ph-badge'>"+P.badges.dm+"</span>":"")+"</button>"
+      +"<button class='ph-app' data-app='contacts'><span class='ic'>👥</span>Contacts</button>"
+      +"<button class='ph-app' data-app='calllog'><span class='ic'>🕘</span>Call log</button>"
+      +"</div>"
+      +"<p class='ph-honest'>Everyone in this phone is simulated. Nobody real is on the other end.<br>Calls $2 · Texts $1 · Email free — billed on the Financials phone line.</p>";
+  }
+  else if(phUI.app==="calls"||phUI.app==="calllog") phRenderCalls(scr);
+  else if(phUI.app==="contacts") phRenderContacts(scr);
+  else if(phUI.app==="sms") phRenderSmsList(scr);
+  else if(phUI.app==="smsThread") phRenderSmsThread(scr);
+  else if(phUI.app==="email") phRenderEmailList(scr);
+  else if(phUI.app==="emailThread") phRenderEmailThread(scr);
+  else if(phUI.app==="socio") phRenderSocio(scr);
+  else if(phUI.app==="ringing") phRenderRinging(scr);
+  scr.querySelectorAll("[data-app]").forEach(function(x){ x.onclick=function(){ phUI.app=x.dataset.app; if(x.dataset.app==="sms") phEnsure().badges.sms=0; if(x.dataset.app==="email") phEnsure().badges.email=0; if(x.dataset.app==="socio") phEnsure().badges.dm=0; phRender(); }; });
+  var bk=document.getElementById("phBack"); if(bk) bk.onclick=function(){ phUI.app="home"; phRender(); };
+}
+function phEntryCard(e){
+  var ch=phChannels(e);
+  function chip(label, c){ return "<span class='ph-chip"+(c.ok?"":" off")+"' title='"+(c.ok?"Available":c.why)+"'>"+label+"</span>"; }
+  var h="<div class='ph-card'><div class='ph-row'>"+phAvatar(e.name,40)+"<div style='flex:1;min-width:0'><b class='nm'>"+e.name+"</b> <span class='ph-sub'>· "+e.role+"</span><div class='ph-sub'>"+e.sub+"</div>"
+    +(e.person? meterHTML("Rapport",e.person.rapport,"#2ea88d")+meterHTML("Patience",e.person.patience,"#d9a92c"):"")
+    +"<div class='ph-chips'>"+chip("Call",ch.call)+chip("Text",ch.sms)+chip("Email",ch.email)+chip("DM",ch.dm)+"</div>"
+    +"<div class='ph-acts'>"
+    +(ch.call.ok&&e.propId? "<button class='ph-btn' data-call='"+e.propId+"'>Call</button>":"")
+    +(ch.sms.ok? "<button class='ph-btn sms' data-text='"+e.key+"'>Text</button>":"")
+    +(ch.email.ok? "<button class='ph-btn mail' data-emailto='"+e.key+"'>Email</button>":"")
+    +(ch.dm.ok? "<button class='ph-btn dm' data-dm='"+e.key+"'>DM</button>":"")
+    +(e.propId? "<button class='ph-btn ghost' data-prop='"+e.propId+"'>Open property</button>":"")
+    +"</div>"
+    +(!ch.call.ok&&e.kind!=="buyer"?"<div class='ph-sub' style='margin-top:4px'>Call: "+ch.call.why+"</div>":"")
+    +"</div></div></div>";
+  return h;
+}
+function phBindCards(scr){
+  scr.querySelectorAll("[data-call]").forEach(function(b){ b.onclick=function(){ phStartCall(Number(b.dataset.call)); }; });
+  scr.querySelectorAll("[data-text]").forEach(function(b){ b.onclick=function(){ phUI.app="smsThread"; phUI.key=b.dataset.text; phRender(); }; });
+  scr.querySelectorAll("[data-emailto]").forEach(function(b){ b.onclick=function(){ phOpenEmailFor(b.dataset.emailto); }; });
+  scr.querySelectorAll("[data-dm]").forEach(function(b){ b.onclick=function(){ phUI.app="smsThread"; phUI.key=b.dataset.dm; phRender(); }; });
+  scr.querySelectorAll("[data-prop]").forEach(function(b){ b.onclick=function(){ var id=Number(b.dataset.prop); S.sel=id; S.view="floor"; phClose(); render(); if(typeof openWorkup==="function") openWorkup(id); }; });
+}
+function phRenderContacts(scr){
+  var list=phContacts();
+  var secs=[["buyer","Buyers list"],["seller","Sellers list"],["agent","Agents list"],["broker","Brokers"],["lender","Lenders"],["socio","SocioSocial only"]];
+  scr.innerHTML=phStatusBar()+phHead("Contacts")
+    +secs.map(function(sec){
+      var es=list.filter(function(e){return e.kind===sec[0];});
+      if(!es.length) return "";
+      return "<div class='ph-sec'>"+sec[1]+"</div>"+es.map(phEntryCard).join("");
+    }).join("")
+    +"<p class='ph-honest'>One record per person — the same people your pipeline tracks. Greyed channels show why they're greyed.</p>";
+  phBindCards(scr);
+}
+function phRenderCalls(scr){
+  var list=phContacts().filter(function(e){ return phChannels(e).call.ok&&e.propId; });
+  scr.innerHTML=phStatusBar()+phHead("Calls")
+    +(list.length? list.map(phEntryCard).join("") : "<p class='ph-empty'>Nobody callable yet — work a lead and their number lands here.</p>")
+    +"<div class='ph-sec'>Call log</div>"+phLogHTML();
+  phBindCards(scr);
+}
+function phLogHTML(){
+  var P=phEnsure(); if(!P||!P.log.length) return "<p class='ph-empty'>No calls yet. Your first call's score card will live here.</p>";
+  return P.log.slice(0,8).map(function(l){
+    return "<div class='ph-card'><b class='nm'>"+l.name+"</b> <span class='ph-sub'>· "+l.addr+" · Day "+l.day+"</span><div class='ph-sub'>"+l.personality+" · "+l.outcome+"</div><div class='ph-sub'>Rapport "+(l.rap>=0?"+":"")+l.rap+" · Patience "+(l.pat>=0?"+":"")+l.pat+"</div></div>";
+  }).join("");
+}
+/* --- the call itself: ringing screen in the phone, then the Voice Call --- */
+var phRing=null;
+function phStartCall(propId){
+  var p=prop(propId); if(!p) return;
+  var per=gatePerson(p);
+  phRing={propId:propId, name:per.name, role:per.role, addr:p.addr};
+  phUI.app="ringing"; phRender();
+  phRing.timer=setTimeout(function(){
+    if(!phRing) return;
+    var id=phRing.propId; phRing=null;
+    phClose();
+    startVoiceCall(id); /* the existing engine — personality, scoring, outcomes unchanged */
+  }, 1500);
+}
+function phRenderRinging(scr){
+  if(!phRing){ scr.innerHTML=phStatusBar()+phHead("Calls"); return; }
+  scr.innerHTML=phStatusBar()
+    +"<div class='ph-ring'>"+phAvatar(phRing.name,84)+"<div style='font-size:19px;font-weight:800'>"+phRing.name+"</div>"
+    +"<div class='ph-sub'>"+phRing.role+" · "+phRing.addr+"</div>"
+    +"<div style='margin:14px 0;font-size:15px;color:#c9d6e2'>Ringing…</div>"
+    +"<button class='ph-btn' id='phEndRing' style='background:#b3372c;padding:10px 22px'>End call</button>"
+    +"<p class='ph-honest'>Simulated call. Nobody real is on the other end.</p></div>";
+  var b=document.getElementById("phEndRing");
+  if(b) b.onclick=function(){ if(phRing&&phRing.timer) clearTimeout(phRing.timer); phRing=null; phUI.app="calls"; phRender(); };
+}
+/* --- SMS threads --- */
+function phThread(key){
+  var P=phEnsure(); if(!P.threads[key]){
+    var e=phContacts().filter(function(x){return x.key===key;})[0];
+    P.threads[key]={ key:key, name:e?e.name:"Unknown", role:e?e.role:"", propId:e?e.propId:null, msgs:[], dead:false };
+  }
+  return P.threads[key];
+}
+var SMS_OPTS=[
+  {tag:"coax", text:"Quick follow-up with a specific next step and a real number in it", rap:4, pat:1},
+  {tag:"neutral", text:"Plain check-in — no pressure, no news", rap:1, pat:0},
+  {tag:"irritate", text:"Push hard for an answer today", rap:-4, pat:-9}
+];
+var SMS_REPLIES={
+  coax:["That actually works for me. What's the next step?","Okay — you have my attention. Send me the details.","Fair enough. I can talk tomorrow if you're serious."],
+  neutral:["Ok.","Maybe. Still thinking it over.","We'll see. House isn't going anywhere."],
+  irritate:["Don't rush me. This is my house, not a fire sale.","Back off a little and we can talk like adults.","I said I'd think about it."]
+};
+function phRenderSmsList(scr){
+  var P=phEnsure();
+  var keys=Object.keys(P.threads).filter(function(k){ return k.indexOf("socio:")!==0; });
+  var people=phContacts().filter(function(e){ return phChannels(e).sms.ok; });
+  scr.innerHTML=phStatusBar()+phHead("Messages")
+    +(keys.length? "<div class='ph-sec'>Threads</div>"+keys.map(function(k){ var t=P.threads[k]; var last=t.msgs[t.msgs.length-1];
+        return "<div class='ph-card' data-thread='"+k+"' style='cursor:pointer'><b class='nm'>"+t.name+"</b> <span class='ph-sub'>· "+t.role+(t.dead?" · went cold":"")+"</span><div class='ph-sub'>"+(last? (last.from==="me"?"You: ":"")+last.text : "No messages yet")+"</div></div>"; }).join("") : "")
+    +"<div class='ph-sec'>Start a thread</div>"
+    +(people.length? people.map(phEntryCard).join("") : "<p class='ph-empty'>Nobody textable yet.</p>");
+  scr.querySelectorAll("[data-thread]").forEach(function(c){ c.onclick=function(){ phUI.app="smsThread"; phUI.key=c.dataset.thread; phRender(); }; });
+  phBindCards(scr);
+}
+function phRenderSmsThread(scr){
+  var key=phUI.key, P=phEnsure();
+  if(key&&key.indexOf("socio:")===0){ phRenderDmThread(scr, key); return; }
+  var t=phThread(key); if(!t){ scr.innerHTML=phStatusBar()+phHead("Messages"); return; }
+  var e=phContacts().filter(function(x){return x.key===key;})[0];
+  var p=t.propId?prop(t.propId):null;
+  var cold=p&&(p.stage==="dead");
+  scr.innerHTML=phStatusBar()+phHead(t.name)
+    +"<p class='ph-sub' style='margin:0 0 4px'>"+t.role+(p?" · "+p.addr:"")+" · Texts bill $1 each on the phone line</p>"
+    +"<div class='ph-thread'>"+(t.msgs.length? t.msgs.map(function(m){ return "<div class='ph-msg "+m.from+"'>"+m.text+"<span class='wh'>Day "+m.day+"</span></div>"; }).join("") : "<p class='ph-empty'>No messages yet. First text starts the thread — keep it human.</p>")+"</div>"
+    +(t.dead||cold? "<p class='ph-empty'>This thread went cold — they stopped replying. The property record shows where the deal stands.</p>"
+      : "<div class='ph-opts'>"+SMS_OPTS.map(function(o,i){ return "<button class='ph-opt' data-sms='"+i+"'>"+o.text+"</button>"; }).join("")+"</div>");
+  scr.querySelectorAll("[data-sms]").forEach(function(b){ b.onclick=function(){ phSendSms(key, Number(b.dataset.sms)); }; });
+}
+function phSendSms(key, optIdx){
+  var P=phEnsure(), t=phThread(key); if(!t||t.dead) return;
+  var o=SMS_OPTS[optIdx];
+  t.msgs.push({from:"me", text:o.text, day:S.day});
+  finNoteText(); /* $1 on the Financials phone line */
+  var e=phContacts().filter(function(x){return x.key===key;})[0];
+  if(e&&e.person) burnPerson(e.person, o.rap, o.pat, "Text ("+o.tag+"): "+o.text);
+  P.pending.push({kind:"sms", key:key, due:S.day+1, tag:o.tag});
+  phRender();
+}
+/* --- SocioSocial DMs --- */
+var DM_OPTS=[
+  {tag:"coax", text:"Respond to their post like a neighbor first — ask about the house, not the price", rap:18},
+  {tag:"neutral", text:"Ask straight up if they'd consider selling", rap:8},
+  {tag:"irritate", text:"Drop a lowball number in the DMs", rap:-15}
+];
+function phRenderDmThread(scr, key){
+  var P=phEnsure();
+  var lead=P.socio.leads.filter(function(l){ return "socio:"+l.lid===key; })[0];
+  if(!lead){ scr.innerHTML=phStatusBar()+phHead("SocioSocial"); return; }
+  var t=P.threads[key]||(P.threads[key]={key:key, name:lead.name, role:"SocioSocial lead", propId:null, msgs:[{from:"them", text:lead.post, day:1}], dead:false});
+  scr.innerHTML=phStatusBar()+phHead(lead.name+" · DM")
+    +"<p class='ph-sub' style='margin:0 0 4px'>SocioSocial only — no phone number yet. Earn it here and Calls + Texts unlock.</p>"
+    +"<div class='ph-thread'>"+t.msgs.map(function(m){ return "<div class='ph-msg "+m.from+"'>"+m.text+"<span class='wh'>Day "+m.day+"</span></div>"; }).join("")+"</div>"
+    +(lead.numberEarned? "<p class='ph-empty'>Number earned — this seller is on your floor now, and Calls + Texts are open in Contacts.</p>"
+      : "<div class='ph-opts'>"+DM_OPTS.map(function(o,i){ return "<button class='ph-opt' data-dm='"+i+"'>"+o.text+"</button>"; }).join("")+"</div>");
+  scr.querySelectorAll("[data-dm]").forEach(function(b){ b.onclick=function(){ phSendDm(key, Number(b.dataset.dm)); }; });
+}
+function phSendDm(key, optIdx){
+  var P=phEnsure(), t=P.threads[key]; if(!t) return;
+  var lead=P.socio.leads.filter(function(l){ return "socio:"+l.lid===key; })[0]; if(!lead||lead.numberEarned) return;
+  var o=DM_OPTS[optIdx];
+  t.msgs.push({from:"me", text:o.text, day:S.day});
+  lead.rap=clamp(lead.rap+o.rap,0,100);
+  P.pending.push({kind:"dm", key:key, due:S.day, tag:o.tag});
+  setTimeout(function(){ phDeliver(); }, 1200);
+  phRender();
+}
+function phConvertSocioLead(lead){
+  if(lead.converted||typeof S==="undefined"||!S||S.props.length>=10) return;
+  lead.converted=true; lead.numberEarned=true;
+  var np=makeProp({ addr:lead.template.addr, zone:lead.template.zone, sit:lead.template.sit, seller:lead.template.seller, note:"Found on SocioSocial — no number until the DMs earned it. Now a full lead: stats Unknown, worked like any other.", arv:lead.template.arv, asking:lead.template.asking, repair:lead.template.repair, rehabNeed:lead.template.rehabNeed, mot:lead.template.mot, rentBase:lead.template.rentBase },0);
+  np.source="SocioSocial"; np.channel="offmarket"; sellerPerson(np); gatePerson(np);
+  S.props.push(np);
+  pushLesson("good","Number earned — "+lead.name, lead.name+" shared their number in SocioSocial and is on your floor now ("+np.addr+"). Calls and Texts are open in Contacts. The lead is real; the stats are still Unknown until you work it.");
+}
+/* --- Email --- */
+function phOpenEmailFor(contactKey){
+  var P=phEnsure();
+  var e=phContacts().filter(function(x){return x.key===contactKey;})[0]; if(!e) return;
+  var em=P.emails.filter(function(x){ return x.contactKey===contactKey; })[0];
+  if(!em){
+    em={ id:"em-"+contactKey, kind:e.kind, contactKey:contactKey, from:e.name, lenderIdx:(e.lenderIdx!=null?e.lenderIdx:null),
+      subject:(e.kind==="lender"?"Private money — terms and a pitch":"Following up — "+(e.sub||"")),
+      msgs:[], unread:false, attach:null };
+    P.emails.unshift(em);
+  }
+  phUI.app="emailThread"; phUI.emailId=em.id; phRender();
+}
+function phRenderEmailList(scr){
+  var P=phEnsure();
+  scr.innerHTML=phStatusBar()+phHead("Email")
+    +(P.emails.length? P.emails.map(function(em){
+      var last=em.msgs[em.msgs.length-1];
+      return "<div class='ph-card' data-email='"+em.id+"' style='cursor:pointer'><b class='nm'>"+em.from+"</b>"+(em.unread?" <span class='ph-badge' style='position:static'>new</span>":"")+"<div style='font-weight:700;font-size:13.5px'>"+em.subject+"</div><div class='ph-sub'>"+(last?last.text.slice(0,90):"")+"</div></div>";
+    }).join("") : "<p class='ph-empty'>Inbox zero. Formal people write here — agents, brokers, lenders, buyers.</p>");
+  scr.querySelectorAll("[data-email]").forEach(function(c){ c.onclick=function(){ phUI.app="emailThread"; phUI.emailId=c.dataset.email; var P2=phEnsure(); var em=P2.emails.filter(function(x){return x.id===phUI.emailId;})[0]; if(em) em.unread=false; phRender(); }; });
+}
+var EMAIL_OPTS=[
+  {tag:"coax", text:"Formal, specific, with the numbers attached and a clear ask", rap:4, pat:1},
+  {tag:"neutral", text:"Brief status note — professional, no ask", rap:1, pat:0},
+  {tag:"irritate", text:"Impatient demand for an answer by end of day", rap:-3, pat:-7}
+];
+function phRenderEmailThread(scr){
+  var P=phEnsure();
+  var em=P.emails.filter(function(x){ return x.id===phUI.emailId; })[0];
+  if(!em){ scr.innerHTML=phStatusBar()+phHead("Email"); return; }
+  var isLender=em.kind==="lender"&&em.lenderIdx!=null;
+  scr.innerHTML=phStatusBar()+phHead(em.from)
+    +"<p class='ph-sub' style='margin:0 0 4px'>"+em.subject+" · Email is free — and slow. Replies land in a day or two.</p>"
+    +"<div class='ph-thread'>"+em.msgs.map(function(m){ return "<div class='ph-msg "+m.from+"'><b>"+(m.from==="me"?"You":em.from)+":</b> "+m.text+"<span class='wh'>Day "+m.day+"</span></div>"; }).join("")+"</div>"
+    +(em.attach? "<button class='ph-attach' id='phAttach'>📄 "+em.attach.label+"<span style='font-weight:600'> — tap to open</span></button>":"")
+    +(isLender&&finOpen("private")? "<div class='ph-opts'><button class='ph-opt' data-pitch='1'>Send a pitch by email — a live deal, your numbers, their bench rules</button></div>":"")
+    +"<div class='ph-opts'>"+EMAIL_OPTS.map(function(o,i){ return "<button class='ph-opt' data-em='"+i+"'>"+o.text+"</button>"; }).join("")+"</div>";
+  var at=document.getElementById("phAttach");
+  if(at&&em.attach) at.onclick=function(){
+    if(em.attach.propId){ var id=em.attach.propId; S.sel=id; S.view="floor"; phClose(); render(); if(typeof openWorkup==="function") openWorkup(id); }
+    else { S.view="funding"; phClose(); render(); }
+  };
+  scr.querySelectorAll("[data-em]").forEach(function(b){ b.onclick=function(){ phSendEmail(em, Number(b.dataset.em)); }; });
+  var pb=scr.querySelector("[data-pitch]"); if(pb) pb.onclick=function(){ phSendPitch(em); };
+}
+function phSendEmail(em, optIdx){
+  var o=EMAIL_OPTS[optIdx];
+  em.msgs.push({from:"me", text:o.text, day:S.day});
+  em.unread=false;
+  var P=phEnsure();
+  P.pending.push({kind:"email", emailId:em.id, due:S.day+1+Math.floor(seededRand(seedFor(em.id+"|"+S.day))()*2), tag:o.tag});
+  phRender();
+}
+function phSendPitch(em){
+  var P=phEnsure();
+  em.msgs.push({from:"me", text:"Pitch: I have a contracted deal in "+S.mapObj.name+" and a bench slot in mind for it. Numbers are clean, exit is assigned or a funded flip — full package on request. What's your current appetite?", day:S.day});
+  P.pending.push({kind:"pitch", emailId:em.id, due:S.day+1+Math.floor(seededRand(seedFor(em.id+"|pitch|"+S.day))()*2), tag:"pitch"});
+  pushLesson("","Pitch sent — "+em.from,"Email pitch is out. Lenders answer in a day or two, in-thread — watch the Email badge.");
+  phRender();
+}
+/* --- SocioSocial feed --- */
+var POST_TEMPLATES=[
+  "We buy houses in {nb} — as-is, any condition, close on your timeline. If you're thinking about it, talk to us before you list.",
+  "Another one closed in {nb}. Sellers talk to us because the numbers are honest and the paper is clean.",
+  "{nb} homeowners: inherited a place, behind on repairs, or just done landlording? We make real offers, not lowball theatre."
+];
+function phRenderSocio(scr){
+  var P=phEnsure(), nb=S.mapObj;
+  var feed=P.socio.leads.filter(function(l){ return !l.converted; }).map(function(l){
+    return "<div class='ph-post'><div class='ph-row'>"+phAvatar(l.name,34)+"<div><b>"+l.name+"</b> <span class='ph-sub'>· "+nb.name+"</span><div style='font-size:13.5px;margin-top:2px'>"+l.post+"</div>"
+      +"<div class='ph-acts'><button class='ph-btn dm' data-dmlead='"+l.lid+"'>Message</button></div></div></div></div>";
+  }).join("");
+  var mine=P.socio.posts.map(function(pp){ return "<div class='ph-post'><div class='ph-row'>"+phAvatar((loadCompany()||{name:"You"}).name,34)+"<div><b>"+((loadCompany()||{}).name||"Your company")+"</b> <span class='ph-sub'>· Day "+pp.day+"</span><div style='font-size:13.5px;margin-top:2px'>"+pp.text+"</div></div></div></div>"; }).join("");
+  var co=loadCompany();
+  scr.innerHTML=phStatusBar()+phHead("SocioSocial")
+    +"<div class='ph-card'><div class='ph-row'>"+(co?logoSVG(co,38):phAvatar("You",38))+"<div><b class='nm'>"+(co?co.name:"Your company")+"</b><div class='ph-sub'>"+P.socio.followers+" followers · grows with closed deals and posts</div></div></div>"
+    +"<div class='ph-sec'>Publish a post — marketing, in public</div>"
+    +"<div class='ph-opts'>"+POST_TEMPLATES.map(function(t,i){ return "<button class='ph-opt' data-post='"+i+"'>"+t.replace("{nb}",nb.name)+"</button>"; }).join("")+"</div></div>"
+    +"<div class='ph-sec'>Around "+nb.name+"</div>"
+    +(feed||"<p class='ph-empty'>Quiet out there. Your converted leads live on the floor now.</p>")
+    +mine
+    +"<p class='ph-honest'>Some sellers live only here — no number until a DM earns it.</p>";
+  scr.querySelectorAll("[data-dmlead]").forEach(function(b){ b.onclick=function(){ phUI.app="smsThread"; phUI.key="socio:"+b.dataset.dmlead; phRender(); }; });
+  scr.querySelectorAll("[data-post]").forEach(function(b){ b.onclick=function(){
+    var P2=phEnsure(); var txt=POST_TEMPLATES[Number(b.dataset.post)].replace("{nb}",S.mapObj.name);
+    P2.socio.posts.unshift({text:txt, day:S.day}); P2.socio.posted++;
+    P2.socio.followers+=2+Math.floor(seededRand(seedFor("socio|"+S.day+"|"+P2.socio.posted))()*4);
+    if(seededRand(seedFor("socio-lead|"+S.day+"|"+P2.socio.posted))()<0.45){
+      var temps=genProps(S.mapObj); var t=temps[Math.floor(Math.random()*temps.length)];
+      var nl={ lid:"soc-x-"+S.day+"-"+P2.socio.posted, name:t.seller, template:t, rap:35, numberEarned:false, converted:false,
+        post:"Saw your post. I've got a place in "+S.mapObj.name+" I've been meaning to do something about. Not ready for phone calls with strangers though." };
+      P2.socio.leads.push(nl); P2.badges.dm++;
+      pushLesson("","SocioSocial — a bite","Your post drew a DM from "+t.seller+". They live in SocioSocial for now — earn the number there.");
+    }
+    render(); phRender();
+  }; });
+}
+/* --- async delivery: replies land as badge pings, never modals --- */
+function phDeliver(){
+  var P=phEnsure(); if(!P||!P.pending.length) return;
+  var due=P.pending.filter(function(x){ return x.due<=S.day; });
+  if(!due.length) return;
+  P.pending=P.pending.filter(function(x){ return x.due>S.day; });
+  due.forEach(function(job){
+    if(job.kind==="sms"){
+      var t=P.threads[job.key]; if(!t||t.dead) return;
+      var e=phContacts().filter(function(x){return x.key===job.key;})[0];
+      var pat=e&&e.person?e.person.patience:60;
+      if(job.tag==="irritate"&&pat<25){
+        t.msgs.push({from:"them", text:"STOP. Take me off your list.", day:S.day}); t.dead=true;
+        if(e&&e.person) burnPerson(e.person,-6,-10,"Text thread: opted out after a pushy text.");
+      } else {
+        var pool=SMS_REPLIES[job.tag]||SMS_REPLIES.neutral;
+        var txt=pool[Math.floor(seededRand(seedFor(job.key+"|reply|"+S.day+"|"+t.msgs.length))()*pool.length)];
+        t.msgs.push({from:"them", text:txt, day:S.day});
+      }
+      P.badges.sms++;
+    }
+    else if(job.kind==="dm"){
+      var t2=P.threads[job.key]; if(!t2) return;
+      var lead=P.socio.leads.filter(function(l){ return "socio:"+l.lid===job.key; })[0]; if(!lead) return;
+      if(lead.rap>=50&&!lead.numberEarned){
+        t2.msgs.push({from:"them", text:"Okay, you've been normal about this, which is rare on here. My number — call or text me and we'll talk about the house.", day:S.day});
+        phConvertSocioLead(lead);
+      } else if(job.tag==="irritate"){
+        t2.msgs.push({from:"them", text:"Yeah, no. This is exactly why I didn't put my number anywhere.", day:S.day});
+      } else {
+        t2.msgs.push({from:"them", text:job.tag==="coax"?"Honestly? It's the repairs. Every contractor quote makes me want to just be done with it.":"Maybe. Depends what 'selling' actually looks like — I've never sold a house before.", day:S.day});
+      }
+      P.badges.dm++;
+    }
+    else if(job.kind==="email"||job.kind==="pitch"){
+      var em=P.emails.filter(function(x){ return x.id===job.emailId; })[0]; if(!em) return;
+      em.unread=true; P.badges.email++;
+      if(job.kind==="pitch"){
+        var st=(em.lenderIdx!=null&&S.lenders)?S.lenders[em.lenderIdx]:null;
+        var dd=(em.lenderIdx!=null)?LENDER_DEFS[em.lenderIdx]:null;
+        if(st&&dd&&!st.closed&&st.capital>0&&S.rep>=40){
+          st.rateAdj=Math.max(-0.015,(st.rateAdj||0)-0.0025);
+          em.msgs.push({from:"them", text:"Pitch received, and the numbers are cleaner than most of what crosses this desk. Indicative terms improved by a quarter point for your next takedown with us — term sheet attached. — "+em.from, day:S.day});
+          em.attach={label:"Term sheet — "+em.from, propId:null};
+          if(phEnsure()) phEnsure().socio.followers+=2;
+        } else {
+          em.msgs.push({from:"them", text:"Not for us right now — capital's committed or the fit isn't there. Keep the paper clean and write again on the next one. — "+em.from, day:S.day});
+        }
+      } else {
+        em.msgs.push({from:"them", text:job.tag==="irritate"?"Noted. In future, a day or two of patience reads as professionalism in this business.":(job.tag==="coax"?"Received, and appreciated — specific and formal is how deals survive underwriting. I'll revert shortly.":"Received. We'll revert in due course."), day:S.day});
+      }
+    }
+  });
+  if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
+  if(typeof render==="function") render();
+}
+/* paperwork echoes: signing and closing land in the inbox as document cards */
+var _phActSign=actSign;
+actSign=function(id){
+  var p=prop(id); var was=p?p.stage:null;
+  _phActSign(id);
+  if(p&&was==="accepted"&&p.stage==="contracted"){
+    var P=phEnsure(); if(!P) return;
+    var gp=gatePerson(p);
+    P.emails.unshift({ id:"em-sign-"+p.id+"-"+S.day, kind:"agent", contactKey:gp.key, from:gp.name, subject:"Executed contract — "+p.addr,
+      msgs:[{from:"them", text:"Paper's signed on both sides. Executed copy attached for your files — earnest money and deadline are live as of today.", day:S.day}], unread:true,
+      attach:{label:"Purchase agreement — "+p.addr, propId:p.id} });
+    P.badges.email++;
+  }
+};
+var _phActAssign=actAssign;
+actAssign=function(id, bIdx){
+  var before=(typeof S!=="undefined"&&S)?S.totalFees:0;
+  _phActAssign(id, bIdx);
+  if(typeof S==="undefined"||!S) return;
+  var P=phEnsure(); if(!P) return;
+  if(S.totalFees>before){
+    var p=prop(id);
+    P.socio.followers+=9;
+    P.emails.unshift({ id:"em-close-"+id+"-"+S.day, kind:"buyer", contactKey:null, from:"Title & closing", subject:"Closing statement — "+(p?p.addr:""),
+      msgs:[{from:"them", text:"Closed and funded. The assignment fee settled per the statement attached. Clean paper, on time — that's how you get invited back.", day:S.day}], unread:true,
+      attach:p?{label:"Closing statement — "+p.addr, propId:p.id}:null });
+    P.badges.email++;
+  }
+};
+/* Voice Call bookkeeping: phone-line usage + the call log score card */
+var _phVcFinish=vcFinish;
+vcFinish=function(summary, success, turnedSay){
+  _phVcFinish(summary, success, turnedSay);
+  finNoteCall();
+  var P=phEnsure(); if(!P||typeof VC==="undefined"||!VC) return;
+  var p=prop(VC.propId); if(!p) return;
+  var per=gatePerson(p);
+  P.log.unshift({ day:S.day, name:per.name, addr:p.addr, personality:({easy:"Easy",skeptical:"Skeptical",irritated:"Irritated"})[VC.personality]||VC.personality,
+    outcome:success?"Coaxed — asking softened":"No movement / ended", rap:VC.rap, pat:VC.pat });
+  if(P.log.length>20) P.log.pop();
+};
+/* in-call elapsed timer: the call screen shows a live clock while you talk */
+var _phRenderVC=renderVC;
+renderVC=function(phase){
+  _phRenderVC(phase);
+  if(window.__vcTimer){ clearInterval(window.__vcTimer); window.__vcTimer=null; }
+  if(phase==="turn"){
+    var box=document.getElementById("vcBox"); if(!box) return;
+    var mood=box.querySelector(".mood");
+    if(mood){
+      var tm=document.createElement("span"); tm.className="mood"; tm.id="vcTimer"; tm.textContent="⏱ 0:00";
+      mood.insertAdjacentElement("afterend", tm);
+      var start=Date.now()-(typeof VC!=="undefined"&&VC?(VC.turn||0)*35000:0);
+      window.__vcTimer=setInterval(function(){
+        var el=document.getElementById("vcTimer"); if(!el){ clearInterval(window.__vcTimer); window.__vcTimer=null; return; }
+        var s=Math.max(0,Math.floor((Date.now()-start)/1000));
+        el.textContent="⏱ "+Math.floor(s/60)+":"+("0"+(s%60)).slice(-2);
+      },500);
+    }
+  }
+};
+/* phone button in the doing-tools strip, with the unread badge */
+var _phRender=render;
+render=function(){
+  _phRender();
+  var ctl=document.querySelector("#gameWrap .controls");
+  if(ctl&&!document.getElementById("btnPhone")){
+    var b=document.createElement("button"); b.className="btn small"; b.id="btnPhone";
+    b.onclick=function(){ phOpen("home"); };
+    ctl.appendChild(b);
+  }
+  var bp=document.getElementById("btnPhone");
+  if(bp){ var n=phBadgeTotal(); bp.innerHTML="📱 Phone"+(n?" · "+n+" new":""); }
+};
+document.getElementById("phoneHomeBtn").addEventListener("click", phClose);
+</script>
+
+<style>
+/* ---------- TIME CLUSTER + WEATHER (Dec 31) ---------- */
+.tcluster{display:flex;align-items:center;gap:12px;background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:5px 12px;min-width:230px}
+.tcluster .tc-main{font-family:"Barlow Semi Condensed",sans-serif;font-size:19px;font-weight:700;line-height:1.05;white-space:nowrap}
+.tcluster .tc-main span{display:block;font-family:"Barlow",sans-serif;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.tcluster .tc-sub{font-size:12.5px;font-weight:600;line-height:1.3;white-space:nowrap}
+.tcluster .tc-sub .wx{font-weight:800}
+.tcluster .tc-btns{display:flex;gap:4px;margin-left:auto}
+.tcluster .tc-btns button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:3px 8px;font-weight:800;font-size:11.5px;min-height:1.8rem}
+.tcluster .tc-btns button.on{background:var(--ink);color:var(--bg)}
+#wxOverlay{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+#wxOverlay .wx-grade{position:absolute;inset:0}
+#wxOverlay .wx-rain{position:absolute;inset:-40% 0 0;height:180%;background:repeating-linear-gradient(97deg,transparent 0 26px,rgba(190,215,235,.28) 26px 27.5px,transparent 27.5px 52px);animation:wxRain .55s linear infinite}
+@keyframes wxRain{from{background-position:0 -120px}to{background-position:-34px 120px}}
+#wxOverlay .wx-snow{position:absolute;inset:-30% 0 0;height:160%;background-image:radial-gradient(circle,rgba(255,255,255,.85) 1.6px,transparent 2.2px),radial-gradient(circle,rgba(255,255,255,.55) 1.1px,transparent 1.8px);background-size:130px 130px,84px 84px;animation:wxSnow 7s linear infinite}
+@keyframes wxSnow{from{background-position:0 -130px,20px -90px}to{background-position:26px 130px,-14px 90px}}
+@media (prefers-reduced-motion: reduce){#wxOverlay .wx-rain,#wxOverlay .wx-snow{animation:none}}
+#wxOverlay .wx-flash{position:absolute;inset:0;background:#eaf2ff;opacity:0}
+#wxOverlay .wx-flash.go{animation:wxFlash .5s ease-out}
+@keyframes wxFlash{0%{opacity:0}12%{opacity:.5}30%{opacity:.05}55%{opacity:.35}100%{opacity:0}}
+</style>
+<script>
+"use strict";
+/* ================= CALENDAR, WEATHER, SEASONALITY + THE CLOCK (Dec 31, 2026) =================
+   ONE calendar under everything: the campaign starts Monday, March 3
+   (early spring, stated on the floor), and the company day counter
+   (S.fin.gday) is the date. Weather is drawn per neighborhood climate
+   region + season from seeded tables — the same seed draws the 3-day
+   forecast, so the forecast is the actual future weather, not a guess.
+   Seasonality modifiers are DESIGN TARGETS (documented real-estate
+   seasonality, bounded ±4% on price appetite, days-to-sell scaled
+   0.8×–1.35×): they touch buyer appetite, flip days-to-sell, financed
+   closing time, and NEW inbound leads' motivation/asks. The seeded floor
+   stock, stat-truth, and deal math are untouched. */
+var WX_START=Date.UTC(2025,2,3); /* Mon Mar 3, 2025 */
+var WX_MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var WX_DOW=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function wxEnsure(){ if(typeof S==="undefined"||!S) return null; if(!S.wxFlags) S.wxFlags={}; return S.wxFlags; }
+function wxDate(dayIdx){ return new Date(WX_START+dayIdx*86400000); }
+function wxTodayIdx(){ var F=(typeof finEnsure==="function")?finEnsure():null; return F?F.gday:0; }
+function wxSeasonOf(month){ return month<=1||month===11? "Winter" : month<=4? "Spring" : month<=7? "Summer" : "Fall"; }
+function wxNow(){
+  var d=wxDate(wxTodayIdx());
+  return { date:d, month:d.getUTCMonth(), dom:d.getUTCDate(), dow:WX_DOW[(d.getUTCDay()+6)%7], season:wxSeasonOf(d.getUTCMonth()) };
+}
+function wxRegion(nb){
+  if(!nb) return "north";
+  if(nb.state==="FL") return "florida";
+  if(nb.state==="AL"||nb.state==="TN") return "south";
+  return "north"; /* MO / IL / OH — St. Louis, Chicago, Cleveland, Cincinnati, Oak Park */
+}
+/* seeded weather tables — weights per region + season (DESIGN TARGETS) */
+var WX_TABLE={
+  north:{ Winter:{clear:25,overcast:25,snow:25,coldsnap:10,fog:8,rain:7}, Spring:{clear:35,overcast:20,rain:25,storm:12,fog:8}, Summer:{clear:45,overcast:15,rain:15,storm:15,heatwave:10}, Fall:{clear:35,overcast:25,rain:20,fog:12,storm:8} },
+  south:{ Winter:{clear:40,overcast:25,rain:25,fog:10}, Spring:{clear:40,overcast:18,rain:22,storm:15,fog:5}, Summer:{clear:40,overcast:12,rain:20,storm:18,heatwave:10}, Fall:{clear:45,overcast:20,rain:20,storm:10,fog:5} },
+  florida:{ Winter:{clear:55,overcast:15,rain:20,fog:10}, Spring:{clear:50,overcast:12,rain:22,storm:11,fog:5}, Summer:{clear:30,overcast:10,rain:30,storm:25,heatwave:5}, Fall:{clear:40,overcast:12,rain:25,storm:18,fog:5} }
+};
+var WX_TEMP={ north:{Winter:[16,38],Spring:[44,68],Summer:[74,95],Fall:[47,70]}, south:{Winter:[37,58],Spring:[57,78],Summer:[80,97],Fall:[59,80]}, florida:{Winter:[57,76],Spring:[68,85],Summer:[82,95],Fall:[71,88]} };
+var WX_LABEL={clear:"Clear",overcast:"Overcast",rain:"Rain",storm:"Thunderstorms",snow:"Snow",coldsnap:"Cold snap",fog:"Fog",heatwave:"Heat wave"};
+var WX_ICON={clear:"☀",overcast:"☁",rain:"🌧",storm:"⛈",snow:"❄",coldsnap:"🥶",fog:"🌫",heatwave:"🌡"};
+function wxFor(nb, dayIdx){
+  var d=wxDate(dayIdx), season=wxSeasonOf(d.getUTCMonth()), region=wxRegion(nb);
+  var table=WX_TABLE[region][season];
+  var rnd=seededRand(seedFor((nb?nb.id:"maplewood")+"|wx|"+dayIdx));
+  var roll=rnd()*100, state="clear", acc=0;
+  for(var k in table){ acc+=table[k]; if(roll<=acc){ state=k; break; } }
+  var tr=WX_TEMP[region][season];
+  var temp=Math.round(tr[0]+rnd()*(tr[1]-tr[0]));
+  if(state==="snow") temp=Math.min(temp,33);
+  if(state==="coldsnap") temp=Math.max(2,temp-13);
+  if(state==="heatwave") temp=tr[1]+Math.round(rnd()*4);
+  if(state==="fog") temp=Math.round((tr[0]+tr[1])/2);
+  return { state:state, temp:temp, season:season, region:region, label:WX_LABEL[state], icon:WX_ICON[state] };
+}
+function wxToday(){ if(typeof S==="undefined"||!S) return null; return wxFor(S.mapObj, wxTodayIdx()); }
+function wxForecast(){ if(typeof S==="undefined"||!S) return []; var t=wxTodayIdx(); return [0,1,2].map(function(o){ var d=wxDate(t+o); var w=wxFor(S.mapObj,t+o); return { dow:WX_DOW[(d.getUTCDay()+6)%7], dom:d.getUTCDate(), mon:WX_MONTHS[d.getUTCMonth()], state:w.state, label:w.label, icon:w.icon, temp:w.temp }; }); }
+/* seasonal market modifiers (DESIGN TARGETS, bounded) — buyer appetite,
+   days-to-sell scale, new-lead ask/motivation shift, per region + season */
+var WX_SEASON={
+  north:{ Spring:{buyer:1.03, dom:0.80, ask:1.01, mot:0}, Summer:{buyer:1.00, dom:1.00, ask:1.00, mot:0}, Fall:{buyer:0.99, dom:1.10, ask:0.995, mot:0}, Winter:{buyer:0.96, dom:1.35, ask:0.98, mot:1} },
+  south:{ Spring:{buyer:1.015, dom:0.90, ask:1.005, mot:0}, Summer:{buyer:1.00, dom:1.00, ask:1.00, mot:0}, Fall:{buyer:0.995, dom:1.05, ask:0.995, mot:0}, Winter:{buyer:0.98, dom:1.15, ask:0.99, mot:1} },
+  florida:{ Spring:{buyer:1.01, dom:0.95, ask:1.00, mot:0}, Summer:{buyer:0.98, dom:1.10, ask:0.99, mot:0}, Fall:{buyer:0.98, dom:1.10, ask:0.99, mot:0}, Winter:{buyer:1.03, dom:0.85, ask:1.01, mot:0} }
+};
+function wxSeasonMods(){ var w=wxNow(); return WX_SEASON[wxRegion(S?S.mapObj:null)][w.season]; }
+function wxSeasonNote(){
+  var w=wxNow(), m=wxSeasonMods(), reg=wxRegion(S?S.mapObj:null);
+  var regName=reg==="florida"?"Florida (snowbird-inverted)":reg==="south"?"Southern":"Northern";
+  return w.season+" in a "+regName+" market: buyer appetite "+(m.buyer>=1?"+":"")+Math.round((m.buyer-1)*100)+"%, time-to-sell ×"+m.dom+(m.mot?" , new-lead motivation +"+m.mot+" and asks softer (the buy-in-winter edge)":"")+".";
+}
+/* ---------- weather rendering on the floor ---------- */
+function wxApply(){
+  var ov=document.getElementById("wxOverlay");
+  if(!ov){ ov=document.createElement("div"); ov.id="wxOverlay"; ov.setAttribute("aria-hidden","true"); ov.innerHTML="<div class='wx-grade'></div><div class='wx-precip'></div><div class='wx-flash'></div>"; document.body.appendChild(ov); }
+  var w=wxToday(); if(!w) return;
+  var grade=ov.querySelector(".wx-grade"), precip=ov.querySelector(".wx-precip");
+  var g="", cls="";
+  if(w.state==="rain"||w.state==="storm"){ g="linear-gradient(180deg, rgba(38,54,72,.34), rgba(24,36,50,.42))"; cls="wx-rain"; var cv=document.getElementById("floor3dCanvas"); if(cv) cv.style.filter="brightness(.9) saturate(.88)"; }
+  else if(w.state==="snow"){ g="linear-gradient(180deg, rgba(238,244,250,.20), rgba(220,232,244,.26))"; cls="wx-snow"; var cv2=document.getElementById("floor3dCanvas"); if(cv2) cv2.style.filter="brightness(1.07) saturate(.92)"; }
+  else if(w.state==="fog"){ g="linear-gradient(180deg, rgba(205,214,222,.42), rgba(190,200,210,.5))"; cls=""; var cv3=document.getElementById("floor3dCanvas"); if(cv3) cv3.style.filter="brightness(.97) saturate(.8) blur(.4px)"; }
+  else if(w.state==="heatwave"){ g="linear-gradient(180deg, rgba(240,170,60,.13), rgba(230,130,40,.10))"; cls=""; var cv4=document.getElementById("floor3dCanvas"); if(cv4) cv4.style.filter=""; }
+  else if(w.state==="coldsnap"){ g="linear-gradient(180deg, rgba(120,160,220,.16), rgba(90,130,200,.12))"; cls=""; var cv5=document.getElementById("floor3dCanvas"); if(cv5) cv5.style.filter="brightness(1.0) saturate(.9)"; }
+  else { g=""; cls=""; var cv6=document.getElementById("floor3dCanvas"); if(cv6) cv6.style.filter=""; }
+  grade.style.background=g;
+  precip.className="wx-precip "+cls;
+  if(window.__wxFlashInt){ clearInterval(window.__wxFlashInt); window.__wxFlashInt=null; }
+  if(w.state==="storm"){
+    var fl=ov.querySelector(".wx-flash");
+    window.__wxFlashInt=setInterval(function(){
+      var ph=(typeof window.__clockPhase==="function")?window.__clockPhase():"day";
+      if((ph==="dusk"||ph==="night")&&Math.random()<0.4){ fl.classList.remove("go"); void fl.offsetWidth; fl.classList.add("go"); }
+    }, 4200);
+  }
+}
+/* ---------- weather mechanics ---------- */
+function wxWalkBlocked(){
+  var w=wxToday(); if(!w) return null;
+  if(w.state==="storm") return "thunderstorm";
+  if(w.state==="snow"&&w.temp<=18) return "blizzard";
+  return null;
+}
+var _wxBoots=actBoots;
+actBoots=function(id){
+  var blocked=wxWalkBlocked();
+  if(blocked){
+    var p=prop(id);
+    pushLesson("bad","Walk rescheduled — "+(p?p.addr:""), "Boots don't go out in a "+blocked+" — nobody verifies a roof line in lightning or a whiteout. The walk reschedules to the next workable day; the hint is the weather chip up top, and the forecast lives in the phone and Financials. No cost, no day burned.");
+    render(); return;
+  }
+  var dayBefore=S.day, wasRain=wxToday()&&wxToday().state==="rain";
+  _wxBoots(id);
+  if(wasRain&&S.day>dayBefore){ var p2=prop(id); pushLesson("","Walk ran wet — "+(p2?p2.addr:""), "Rain slowed the walk and the report notes conditions — wet sheathing and a grey-light read on the exterior. The numbers are still boots-confirmed; the weather is on the record."); render(); }
+};
+var _wxRehab=actRehab;
+actRehab=function(id, forHold){
+  var p=prop(id); var costBefore=p?p.rehabCost:0;
+  _wxRehab(id, forHold);
+  if(!p||p.rehabCost===costBefore) return;
+  var w=wxToday(); if(!w||["rain","storm","snow"].indexOf(w.state)<0) return;
+  /* exterior/interior split approximated by scope (documented): full gut
+     and luxury carry roof/siding/exterior paint; mid is mixed; cosmetic
+     is interior-leaning and unaffected */
+  var extra=(p.scope==="full"||p.scope==="luxury")?2:(p.scope==="mid"?1:0);
+  if(extra>0){ advanceDays(extra); pushLesson("bad","Weather pause — "+p.addr, w.label+" shut down the exterior work ("+SCOPES[p.scope].label+" scope carries roof / siding / exterior paint). Interior scopes don't care about rain; exterior ones do — the schedule stretched "+extra+" day(s), honestly."); render(); }
+};
+var _wxBuyerMax=buyerMax;
+buyerMax=function(p,b){ var m=wxSeasonMods(); return Math.round(_wxBuyerMax(p,b)*m.buyer/500)*500; };
+var _wxSaleOffers=saleOffersFor;
+saleOffersFor=function(p){
+  var offers=_wxSaleOffers(p), m=wxSeasonMods(), w=wxToday();
+  offers.forEach(function(o){
+    if(o._bd==null) o._bd=o.days;
+    var d=Math.max(3, Math.round(o._bd*m.dom));
+    if(o.type==="retail"&&w&&w.region==="florida"&&w.state==="storm") d+=10; /* storm-week title/insurance snag on financed exits */
+    o.days=d;
+  });
+  return offers;
+};
+var _wxLead=finMakeLead;
+finMakeLead=function(nb, channelLabel, opts){
+  var np=_wxLead(nb, channelLabel, opts);
+  var m=WX_SEASON[wxRegion(nb)][wxSeasonOf(wxNow().month)];
+  if(m.mot) np.mot=clamp(np.mot+m.mot,1,10);
+  if(m.ask!==1) np.asking=Math.max(1000, Math.round(np.asking*m.ask/500)*500);
+  return np;
+};
+var _wxAssign=actAssign;
+actAssign=function(id, bIdx){
+  _wxAssign(id, bIdx);
+  var p=prop(id); if(!p||p.stage!=="closed") return;
+  var fl=wxEnsure(); if(!fl) return;
+  var now=wxNow();
+  if(wxRegion(S.mapObj)==="north"&&(now.month===11||now.month<=1)) fl.winterBuyer=true;
+  if(p.stormTag) fl.stormChaser=true;
+};
+/* distress weather: storm days can spawn a storm-damage lead; rare major
+   events (FL hurricane in season, Midwest spring tornado) bring a small
+   time-limited pool and a Moe briefing. Frequencies low, seeded. */
+function wxDistress(){
+  var F=finEnsure(); if(!F||typeof S==="undefined"||!S) return;
+  var ord=wxTodayIdx(), w=wxToday(); if(!w) return;
+  var now=wxNow(), region=w.region;
+  if(region==="florida"&&now.month>=5&&now.month<=10&&F.wxMajorOrd!==ord){
+    if(seededRand(seedFor(S.mapId+"|hurricane|"+ord))()<0.012){
+      F.wxMajorOrd=ord;
+      for(var i=0;i<3;i++) wxSpawnStormLead("Hurricane damage");
+      pushLesson("bad","Moe — hurricane landfall, "+S.mapObj.name,"A hurricane just came through in season. Three distressed sellers, a short window, and every roofer in three counties booked solid. Move fast, price fair — storm work is a reputation you keep for a decade, good or bad.");
+      render(); return;
+    }
+  }
+  if(region==="north"&&now.season==="Spring"&&F.wxMajorOrd!==ord){
+    if(seededRand(seedFor(S.mapId+"|tornado|"+ord))()<0.008){
+      F.wxMajorOrd=ord;
+      for(var j=0;j<2;j++) wxSpawnStormLead("Tornado damage");
+      pushLesson("bad","Moe — tornado damage, "+S.mapObj.name,"A tornado clipped this market. Two households need decisions fast. Same rule as always: the math is the math, and gouging storm victims is a brand you never wash off.");
+      render(); return;
+    }
+  }
+  if(w.state==="storm"&&F.wxStormOrd!==ord){
+    F.wxStormOrd=ord;
+    if(seededRand(seedFor(S.mapId+"|stormlead|"+ord))()<0.4){
+      wxSpawnStormLead("Storm damage");
+      render();
+    }
+  }
+}
+function wxSpawnStormLead(kind){
+  if(typeof S==="undefined"||!S||S.props.length>=10) return;
+  var np=finMakeLead(S.mapObj, kind, {motBoost:true});
+  np.source=kind; np.stormTag=true;
+  np.note=kind+" — roof/tree damage from the recent weather in "+S.mapObj.name+". Time-limited: storm sellers decide fast, one way or the other. Stats Unknown, like any lead.";
+  S.props.push(np);
+  pushLesson("","Distressed lead — "+kind, np.addr+": "+np.sit+". Tagged '"+kind+"' on the floor and the Pipeline while the window lasts.");
+}
+/* vacant holds bleed seasonally — computed at close, posted through
+   Financials as property expense lines (F.m.wxLines) */
+function wxVacantBleed(){
+  var F=finEnsure(); if(!F||typeof S==="undefined"||!S) return;
+  var vac=S.props.filter(function(p){ return p.stage==="hold-ready"||p.stage==="rehab-ready"; });
+  if(!vac.length) return;
+  var w=wxToday(); if(!w) return;
+  var lines=[], notes=[];
+  if(w.region==="north"&&w.season==="Winter"){
+    lines.push({label:"Vacant holds — winter heating minimums ("+vac.length+" door"+(vac.length===1?"":"s")+")", amount:120*vac.length});
+    vac.forEach(function(p){
+      if(seededRand(seedFor(p.addr+"|pipe|"+F.month))()<0.12){
+        var amt=850+Math.round(seededRand(seedFor(p.addr+"|pipeamt|"+F.month))()*1550);
+        lines.push({label:"Pipe-freeze burst — "+p.addr+" (vacant, cold snap)", amount:amt});
+        notes.push(p.addr+": pipes burst on an unheated vacant hold — "+fmt(amt)+". Northern winter charges rent on empty houses too.");
+      }
+    });
+  } else if(w.region!=="north"&&w.season==="Summer"){
+    lines.push({label:"Vacant holds — summer AC / humidity minimums ("+vac.length+" door"+(vac.length===1?"":"s")+")", amount:90*vac.length});
+    vac.forEach(function(p){
+      if(seededRand(seedFor(p.addr+"|mold|"+F.month))()<0.10){
+        var amt2=600+Math.round(seededRand(seedFor(p.addr+"|moldamt|"+F.month))()*900);
+        lines.push({label:"Mold remediation — "+p.addr+" (vacant, wet stretch)", amount:amt2});
+        notes.push(p.addr+": humidity got into a vacant southern hold — mold remediation "+fmt(amt2)+".");
+      }
+    });
+  }
+  if(lines.length){ F.m.wxLines=lines; notes.forEach(function(n){ pushLesson("bad","Vacant hold bleed", n); }); }
+}
+var _wxFinClose=finClose;
+finClose=function(){ wxVacantBleed(); _wxFinClose(); };
+var _wxFinBuild=finBuildStatement;
+finBuildStatement=function(){ var st=_wxFinBuild(); st.seasonNote=wxSeasonNote(); return st; };
+/* ---------- THE CLOCK: one ticking time indicator ---------- */
+var clockState={ disp:480, goal:480, idle:0, paused:false, speed:1, lastPhase:"day", started:false };
+window.__clockPhase=function(){
+  var h=Math.floor((clockState.disp%1440)/60);
+  return h>=6&&h<16? "day" : h>=16&&h<19? "golden" : h>=19&&h<21? "dusk" : "night";
+};
+function phClockLine(){
+  var dayIdx=Math.floor(clockState.disp/1440);
+  var d=wxDate(dayIdx), mins=clockState.disp%1440;
+  var h=Math.floor(mins/60), mm=mins%60, ap=h>=12?"PM":"AM", h12=h%12===0?12:h%12;
+  return WX_DOW[(d.getUTCDay()+6)%7]+" · "+h12+":"+("0"+mm).slice(-2)+" "+ap+" · "+WX_MONTHS[d.getUTCMonth()]+" "+d.getUTCDate();
+}
+function clockTick(){
+  var F=(typeof finEnsure==="function")?finEnsure():null; if(!F) return;
+  if(!clockState.started){ clockState.started=true; clockState.disp=clockState.goal=F.gday*1440+480; }
+  /* the goal is anchored to the company day: 8:00 AM + the slow idle tick */
+  var base=F.gday*1440+480;
+  if(clockState.goal<base) clockState.goal=base+clockState.idle;
+  if(clockState.disp<clockState.goal){
+    var diff=clockState.goal-clockState.disp;
+    var step=Math.max(2, Math.ceil(diff/5))*(clockState.paused?0:clockState.speed);
+    clockState.disp=Math.min(clockState.goal, clockState.disp+step);
+  }
+  var ph=window.__clockPhase();
+  if(ph!==clockState.lastPhase){ clockState.lastPhase=ph; if(typeof applyDayNight==="function") applyDayNight(); }
+  clockRenderText();
+}
+setInterval(function(){ if(!clockState.paused){ clockState.idle=Math.min(959, clockState.idle+1); var F=(typeof finEnsure==="function")?finEnsure():null; if(F&&clockState.goal<F.gday*1440+480+clockState.idle) clockState.goal=F.gday*1440+480+clockState.idle; } clockTick(); }, 1250);
+setInterval(clockTick, 40);
+var _wxAdvanceDays=advanceDays;
+advanceDays=function(n){
+  _wxAdvanceDays(n);
+  clockState.idle=0;
+  var F=finEnsure(); if(F) clockState.goal=F.gday*1440+480; /* sweep through the evening into next morning */
+  wxDistress();
+};
+function clockRenderText(){
+  var tc=document.getElementById("timeCluster"); if(!tc||typeof S==="undefined"||!S) return;
+  var dayIdx=Math.floor(clockState.disp/1440);
+  var d=wxDate(dayIdx), mins=clockState.disp%1440;
+  var h=Math.floor(mins/60), mm=mins%60, ap=h>=12?"PM":"AM", h12=h%12===0?12:h%12;
+  var season=wxSeasonOf(d.getUTCMonth());
+  var w=wxFor(S.mapObj, dayIdx);
+  var el;
+  if(el=document.getElementById("tcDow")) el.textContent=WX_DOW[(d.getUTCDay()+6)%7];
+  if(el=document.getElementById("tcTime")) el.textContent=h12+":"+("0"+mm).slice(-2)+" "+ap;
+  if(el=document.getElementById("tcDate")) el.textContent=WX_MONTHS[d.getUTCMonth()]+" "+d.getUTCDate();
+  if(el=document.getElementById("tcSeason")) el.textContent=season;
+  if(el=document.getElementById("tcWx")) el.textContent=w.icon+" "+w.temp+"° "+w.label;
+  if(el=document.getElementById("tcFc")){ var f=wxForecast(); el.textContent=f.map(function(x){ return x.dow+" "+x.icon+" "+x.temp+"°"; }).join(" · "); }
+}
+function clockEnsureCluster(){
+  var hud=document.getElementById("hud"); if(!hud||document.getElementById("timeCluster")) return;
+  var div=document.createElement("div"); div.className="tcluster"; div.id="timeCluster";
+  div.innerHTML="<div class='tc-main'><span id='tcDow'>Mon</span><span id='tcTime' style='font-family:Barlow Semi Condensed,sans-serif;font-size:19px;text-transform:none;letter-spacing:0;color:var(--ink)'>8:00 AM</span></div>"
+    +"<div class='tc-sub'><span id='tcDate'>Mar 3</span> · <span id='tcSeason'>Spring</span><br><span class='wx' id='tcWx'>☀ —</span><br><span id='tcFc' style='color:var(--muted);font-size:11px'></span></div>"
+    +"<div class='tc-btns'><button id='tcPause' title='Pause the clock'>⏸</button><button id='tc1x' class='on' title='Normal speed'>1×</button><button id='tc3x' title='Fast clock'>3×</button></div>";
+  hud.appendChild(div);
+  document.getElementById("tcPause").onclick=function(){ clockState.paused=!clockState.paused; this.classList.toggle("on",clockState.paused); this.textContent=clockState.paused?"▶":"⏸"; };
+  document.getElementById("tc1x").onclick=function(){ clockState.speed=1; clockState.paused=false; document.getElementById("tc1x").classList.add("on"); document.getElementById("tc3x").classList.remove("on"); var p=document.getElementById("tcPause"); p.classList.remove("on"); p.textContent="⏸"; };
+  document.getElementById("tc3x").onclick=function(){ clockState.speed=3; clockState.paused=false; document.getElementById("tc3x").classList.add("on"); document.getElementById("tc1x").classList.remove("on"); var p=document.getElementById("tcPause"); p.classList.remove("on"); p.textContent="⏸"; };
+  clockRenderText();
+}
+/* forecast detail also rides the Financials page */
+var _wxRender=render;
+render=function(){
+  _wxRender();
+  if(typeof S==="undefined"||!S) return;
+  clockEnsureCluster();
+  clockTick();
+  wxApply();
+  var fm=document.getElementById("floorMeta");
+  if(fm&&fm.textContent.indexOf("Market season:")<0){ var n=wxNow(); fm.textContent+=" · Market season: "+n.season+" — "+wxSeasonNote().split(": ").slice(1).join(": "); }
+  if(S.view==="financials"){
+    var fb=document.getElementById("finBody");
+    if(fb&&!document.getElementById("wxFinBox")){
+      var f=wxForecast(), w=wxToday();
+      var box=document.createElement("div"); box.id="wxFinBox"; box.className="fin-sec";
+      box.innerHTML="<h3>Weather — "+S.mapObj.name+"</h3><p class='small'>Today: <b>"+w.icon+" "+w.label+", "+w.temp+"°F</b> · "+wxNow().dow+" "+WX_MONTHS[wxNow().month]+" "+wxNow().dom+" ("+wxNow().season+")</p>"
+        +"<table class='stmt'>"+f.map(function(x){ return "<tr><td>"+x.dow+" "+x.mon+" "+x.dom+"</td><td>"+x.icon+" "+x.label+"</td><td class='num'>"+x.temp+"°F</td></tr>"; }).join("")+"</table>"
+        +"<p class='small muted'>Market season: "+wxSeasonNote()+" Forecast is the same seeded engine that draws each day — it is the actual weather coming, not a guess. Walks refuse thunderstorms and blizzards; exterior rehab pauses in rain and snow.</p>";
+      fb.insertBefore(box, fb.firstChild);
+    }
+  }
+};
+wxEnsure();
+</script>
 
 <script>
 "use strict";
