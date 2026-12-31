@@ -1571,7 +1571,12 @@ function dscrCalc(p){
 }
 
 /* ================= STATE ================= */
-let S=null;
+/* var, NOT let (Dec 31 defect pass): the save system, the mode pass and the
+   story pass all guard on window.S — a let binding never becomes a window
+   property, so window.S was ALWAYS undefined and every one of those guards
+   silently failed (no save was ever written; Creative's cash pin and the
+   stat-reveal toggle were dead code). var puts S on window, as they assume. */
+var S=null;
 function makeProp(t,levelIdx){
   const p={ id:uid++, addr:t.addr, zone:t.zone, sit:t.sit, seller:t.seller, note:t.note,
     arv:t.arv, asking:t.asking, repairBase:t.repair, rehabNeed:t.rehabNeed, mot:t.mot, rentBase:t.rentBase||0, sqft:t.sqft||0,
@@ -3992,10 +3997,11 @@ function lessonsHTML(){
    hidden), and ONE contextual hint line at the bottom. Nothing else.
    The next step of the path, the person card, Rapport/Patience and all
    history live one click deeper in the single Details expand. */
+function creativeRevealOn(){ var m=(typeof window!=="undefined"&&window.__gameMode)?window.__gameMode():(typeof gameMode!=="undefined"?gameMode:null); return m==="creative"&&!!window.__revealOn; }
 function statFlagHTML(p,key){
   const st=p.stats&&p.stats[key]; if(!st) return "";
   if(st.state==="stated") return "<span class='flag'>Unverified</span>";
-  if(st.state==="confirmed") return "<span class='flag' style='color:var(--teal);background:transparent'>Confirmed</span>";
+  if(st.state==="confirmed") return creativeRevealOn()? "<span class='flag' style='color:var(--purple,#6a4fa3);background:transparent'>Creative reveal</span>" : "<span class='flag' style='color:var(--teal);background:transparent'>Confirmed</span>";
   return "";
 }
 function bigNumsHTML(p){
@@ -4015,7 +4021,7 @@ function statBarRow(p,key,icon,name){
   if(st.state==="unknown"){
     return "<div class='sbar unknown'><span class='sn'>"+icon+" "+name+"</span><span class='track'><i></i></span><span class='sv'>Undiscovered</span></div>";
   }
-  const stateTag=st.state==="stated"? "<span class='unv'>Unverified</span>" : "<span class='cfm'>✓ Confirmed</span>";
+  const stateTag=st.state==="stated"? "<span class='unv'>Unverified</span>" : (creativeRevealOn()? "<span class='cfm' style='color:var(--purple,#6a4fa3)'>Creative reveal</span>" : "<span class='cfm'>✓ Confirmed</span>");
   if(key==="sit"){ /* the situation fact itself reads in the Details expand; the bar carries its truth state only */
     return "<div class='sbar "+st.state+"'><span class='sn'>"+icon+" "+name+"</span><span class='track'><i class='bar-mid' style='width:70%'></i></span><span class='sv'>"+stateTag+"</span></div>";
   }
@@ -5331,6 +5337,7 @@ try{ story=Object.assign(story, JSON.parse(localStorage.getItem(STORY_KEY)||"{}"
 function saveStory(){ try{ localStorage.setItem(STORY_KEY, JSON.stringify(story)); }catch(e){} }
 function saveMode(){ try{ localStorage.setItem(MODE_KEY, gameMode); }catch(e){} }
 window.__gameMode=function(){ return gameMode; };
+window.__setMode=function(m){ setMode(m); }; /* the save system restores a save's mode through this — setMode itself is IIFE-scoped */
 var ACH=[
   {id:"first-contact", name:"First Contact", moe:"A real conversation. Treasure it — most people just send memes.", test:function(){ return S&&S.props.some(function(p){return p.contacts>0||p.stage!=="lead";}); }},
   {id:"first-confirmed", name:"First Confirmed Stat", moe:"Boots beat opinions. Every time.", test:function(){ return S&&S.props.some(function(p){ return p.stats&&Object.keys(p.stats).some(function(k){ return p.stats[k]&&p.stats[k].state==="confirmed"; }); }); }},
@@ -5440,6 +5447,7 @@ function applyModeChrome(){
 var revealSnapshot=null;
 function toggleReveal(on){
   if(!window.S) return;
+  window.__revealOn=!!on; /* the panel badges revealed stats as a Creative reveal while this is on */
   if(on){
     revealSnapshot={};
     S.props.forEach(function(p){ if(!p.stats) return; revealSnapshot[p.id]={}; Object.keys(p.stats).forEach(function(k){ if(p.stats[k]){ revealSnapshot[p.id][k]=p.stats[k].state; p.stats[k].state="confirmed"; if(p.stats[k].stated==null) p.stats[k].stated=(typeof statTrue==="function")?statTrue(p,k):null; } }); });
@@ -5701,6 +5709,17 @@ function storeSaves(o){ try{ localStorage.setItem(savesKey(), JSON.stringify(o))
 function loadCompany(){ try{ return JSON.parse(localStorage.getItem(companyKey())||"null"); }catch(e){ return null; } }
 function storeCompany(c){ try{ localStorage.setItem(companyKey(), JSON.stringify(c)); }catch(e){} }
 var currentSlot=null;
+/* BOOT-SAVE HOLD (Dec 31 defect fix): core bootGame() calls newCampaign()
+   unconditionally, so every page load spawns a fresh backdrop campaign
+   behind the mode select — and its autosaves (1.2s after its first render,
+   then every 20s) overwrote the player's real autosave slot with the
+   Day-1 backdrop before the player could ever click Load. That is how
+   progress "was lost on reload" and how saved phone/email state vanished
+   between sessions. While the hold is on, doSave is a no-op. It lifts the
+   moment the player genuinely enters a map (any startMap outside boot),
+   loads a save, starts a new game, or returns to the backdrop game via
+   the picker's Cancel button. */
+var bootSaveHold=false, inBoot=false;
 var MARKS={
   roof:{label:"Roofline", svg:function(c,a,init){ return "<path d='M6 26 L24 10 L42 26' fill='none' stroke='"+c+"' stroke-width='5' stroke-linecap='round'/><path d='M13 26 V36 H35 V26' fill='"+a+"'/>"; }},
   key:{label:"Key", svg:function(c,a){ return "<circle cx='19' cy='19' r='9' fill='none' stroke='"+c+"' stroke-width='5'/><path d='M26 26 L40 40 M33 33 L39 27 M29 29 L34 24' stroke='"+a+"' stroke-width='5' stroke-linecap='round' fill='none'/>"; }},
@@ -5720,21 +5739,95 @@ function logoSVG(co, size){
   return "<span class='co-logo'>"+mark+"<b>"+co.name+"</b></span>";
 }
 window.__company=function(){ return loadCompany(); };
+/* DEFECT FIX (Dec 31): initials, logoSVG and loadCompany live inside this
+   IIFE, but the Phone script (a separate top-level script) calls all three
+   bare. initials() is called by phAvatar(), which every phone app except
+   Email renders through — so Calls, Messages, SocioSocial and Contacts
+   threw "initials is not defined" on open and never rendered, while Email
+   (which never touches an avatar) opened fine. Publish them on window so
+   the bare references resolve, here and in Financials' typeof checks. */
+window.initials=initials; window.logoSVG=logoSVG; window.loadCompany=loadCompany;
 /* ---------- serialize / restore ---------- */
+/* Save format stamp. Saves written before this stamp existed (or by an
+   older build) carry no v: on load they are MIGRATED (missing systems
+   filled with fresh defaults, map re-linked to the canonical neighborhood)
+   — and a save whose state cannot be parsed into a playable run at all is
+   marked Incompatible in the Saves list with its Load button removed, so a
+   stale run can never again silently load into a stripped UI. */
+var SAVE_V=3;
 function serializeSave(slotId, label){
   if(!window.S) return null;
   var storyRaw=null; try{ storyRaw=localStorage.getItem("assigned-story-v1"); }catch(e){}
+  /* the clock rides the save (defect fix): resume used to re-anchor the
+     clock to 8:00 AM because the time-of-day lived only in the weather
+     script's clockState, which no save captured. clockMin is minutes from
+     the start of the current company day (480 = 8:00 AM). */
+  var clockMin=null;
+  try{ if(typeof clockState!=="undefined"&&clockState.started&&typeof finEnsure==="function"){ var Fq=finEnsure(); if(Fq) clockMin=Math.round(clockState.disp-Fq.gday*1440); } }catch(e){}
   return {
-    slotId:slotId, label:label||"Autosave",
+    slotId:slotId, label:label||"Autosave", v:SAVE_V,
     mode:(window.__gameMode?__gameMode():"story"),
     company:loadCompany(),
     mapId:S.mapId, mapName:S.mapObj?S.mapObj.name:"", day:S.day, cash:S.cash,
-    deals:S.dealsClosed, savedAt:Date.now(),
+    deals:S.dealsClosed, savedAt:Date.now(), clockMin:clockMin,
     storyRaw:storyRaw,
     state:JSON.stringify(S)
   };
 }
+function saveStateReadable(sv){
+  if(!sv||!sv.state) return false;
+  try{ var st=JSON.parse(sv.state); return !!(st&&st.mapId&&nbById(st.mapId)&&Array.isArray(st.props)); }catch(e){ return false; }
+}
+function migrateState(st){
+  /* fill everything a previous build may not have written, so the loaded
+     run renders the FULL current UI (clock, Phone, Financials, pipeline) */
+  st.mapObj=nbById(st.mapId);
+  if(!Array.isArray(st.props)) st.props=[];
+  if(!st.buyers||!st.buyers.length) st.buyers=buyersFor(st.mapObj);
+  if(!st.lenders||!st.lenders.length) st.lenders=freshLenders();
+  if(!st.people) st.people={};
+  if(!st.lessons) st.lessons=[];
+  if(!st.autopsy) st.autopsy=[];
+  if(!st.wxFlags) st.wxFlags={};
+  if(st.phone===undefined) st.phone=null;
+  if(st.view==null) st.view="floor";
+  if(st.band==null) st.band="stage";
+  if(st.rep==null) st.rep=50;
+  if(st.credit==null) st.credit=680;
+  if(st.crews==null) st.crews=2;
+  if(st.materials==null) st.materials=20;
+  if(st.dealsClosed==null) st.dealsClosed=0;
+  if(st.totalFees==null) st.totalFees=0;
+  if(st.bankruptcies==null) st.bankruptcies=0;
+  if(st.mapsCompleted==null) st.mapsCompleted=0;
+  if(st.finTier==null) st.finTier=1;
+  if(st.brokerTier==null) st.brokerTier=1;
+  if(st.best==null||typeof st.best!=="object") st.best={};
+  if(st.fin&&typeof freshFin==="function"){
+    var ff=freshFin();
+    Object.keys(ff).forEach(function(k){ if(st.fin[k]===undefined) st.fin[k]=ff[k]; });
+    if(!st.fin.m) st.fin.m=ff.m;
+    if(!st.fin.svc) st.fin.svc=ff.svc;
+    if(!st.fin.mkt) st.fin.mkt=ff.mkt;
+    if(!st.fin.muted) st.fin.muted={};
+    if(!st.fin.active) st.fin.active={};
+    if(!st.fin.pending) st.fin.pending={};
+    if(!Array.isArray(st.fin.statements)) st.fin.statements=[];
+  }
+  if(st.phone&&typeof freshPhone==="function"){
+    var fp=freshPhone();
+    Object.keys(fp).forEach(function(k){ if(st.phone[k]===undefined) st.phone[k]=fp[k]; });
+    if(!st.phone.badges) st.phone.badges={sms:0,email:0,dm:0};
+    if(!st.phone.socio) st.phone.socio=fp.socio;
+  }
+  st.props.forEach(function(p){
+    if(p&&!p.stats) p.stats={arv:{state:"unknown",stated:null},repair:{state:"unknown",stated:null},mot:{state:"unknown",stated:null},sit:{state:"unknown",stated:null}};
+    if(p&&p.pitches===undefined) p.pitches={};
+  });
+  return st;
+}
 function doSave(slotId, label){
+  if(bootSaveHold) return; /* the boot backdrop never overwrites a real save */
   var sv=serializeSave(slotId,label); if(!sv) return;
   var all=loadSaves(); all[slotId]=sv; storeSaves(all);
 }
@@ -5746,15 +5839,36 @@ function scheduleAutosave(){
 setInterval(function(){ try{ if(window.S&&document.getElementById("gameWrap")&&!document.getElementById("gameWrap").classList.contains("hidden")) doSave((window.__gameMode?__gameMode():"story")+":auto","Autosave"); }catch(e){} },20000);
 function restoreSave(sv){
   if(!sv) return;
+  if(!saveStateReadable(sv)){
+    /* never load a stripped run silently: say so, in the open, and leave
+       the current game untouched */
+    var mb0=document.getElementById("modalBox");
+    if(mb0){ mb0.innerHTML="<h2>That save can't be read</h2><p>It was written by an older build in a shape this one can't migrate. Nothing was loaded — your current game is untouched. You can delete the old save from the Saves list and start fresh.</p><div style='margin-top:12px'><button class='btn primary' id='incBack'>Back to saves</button></div>";
+      document.getElementById("modal").classList.add("open");
+      var bb0=document.getElementById("incBack"); if(bb0) bb0.onclick=function(){ showSaves(); }; }
+    return;
+  }
   try{
-    var st=JSON.parse(sv.state);
+    var st=migrateState(JSON.parse(sv.state));
     S=st;
+    bootSaveHold=false; /* a loaded run is real play — it autosaves normally */
     var maxId=0; S.props.forEach(function(p){ if(p.id>maxId) maxId=p.id; });
     uid=maxId+100;
     currentSlot=sv.slotId;
     if(sv.company) storeCompany(sv.company);
     if(sv.storyRaw){ try{ localStorage.setItem("assigned-story-v1", sv.storyRaw); }catch(e){} }
+    /* restore the save's mode too: this used to call a __setModeExternal
+       that was never defined anywhere, so the mode silently stayed
+       whatever the current session had picked. The modes pass now
+       publishes __setMode for exactly this. */
+    if(sv.mode&&window.__setMode) __setMode(sv.mode);
     if(window.__setModeExternal) __setModeExternal(sv.mode);
+    /* restore the saved time of day (defect fix): re-anchor the clock to
+       the saved minute of the restored company day instead of 8:00 AM */
+    if(sv.clockMin!=null&&typeof clockState!=="undefined"&&typeof finEnsure==="function"){
+      var Fr=finEnsure();
+      if(Fr){ clockState.started=true; clockState.idle=Math.max(0, Math.min(959, sv.clockMin-480)); clockState.disp=clockState.goal=Fr.gday*1440+sv.clockMin; }
+    }
     var ss=document.getElementById("selectScreen"); if(ss) ss.classList.add("hidden");
     var gw=document.getElementById("gameWrap"); if(gw) gw.classList.remove("hidden");
     var ops=document.getElementById("ops"); if(ops) ops.classList.remove("hidden");
@@ -5855,9 +5969,13 @@ function showSaves(){
   var list=Object.keys(all).map(function(k){ return all[k]; }).sort(function(a,b){ return b.savedAt-a.savedAt; });
   mb.innerHTML="<h2>Saves</h2><p class='small muted'>Stored on this device, under your account only. Cloud save comes later — it is not built here.</p>"
     +(list.length? list.map(function(sv){
+      var readable=saveStateReadable(sv);
+      var older=readable&&(sv.v||0)<SAVE_V;
       return "<div class='lender'><b>"+(sv.company?sv.company.name:"Unnamed company")+"</b> · "+({story:"Story",freeplay:"Freeplay",creative:"Creative"})[sv.mode]+" · "+sv.label
         +"<br><span class='terms'>"+sv.mapName+" · Day "+sv.day+" · "+fmt(sv.cash)+" · "+sv.deals+" deals closed · Last played "+fmtTime(sv.savedAt)+"</span>"
-        +"<div style='margin-top:6px;display:flex;gap:6px;flex-wrap:wrap'><button class='btn small primary' data-load='"+sv.slotId+"'>Load</button><button class='btn small' data-del='"+sv.slotId+"'>Delete</button></div></div>";
+        +(readable? (older? "<br><span class='terms' style='color:var(--gold)'>Older build — it migrates to the current game when you load it.</span>" : "")
+                  : "<br><span class='terms' style='color:var(--red)'>Incompatible — written by an older build in a shape this one can't read. It can't be loaded.</span>")
+        +"<div style='margin-top:6px;display:flex;gap:6px;flex-wrap:wrap'>"+(readable? "<button class='btn small primary' data-load='"+sv.slotId+"'>Load</button>" : "")+"<button class='btn small' data-del='"+sv.slotId+"'>Delete</button></div></div>";
     }).join("") : "<p class='muted'>No saves yet — play a little and the autosave will appear here.</p>")
     +"<div style='display:flex;gap:8px;margin-top:12px;flex-wrap:wrap'><button class='btn teal' id='svNew'>New game (fresh slot)</button><button class='btn' id='svCompany'>Company</button><button class='btn' id='svClose'>Close</button></div>";
   document.getElementById("modal").classList.add("open");
@@ -5896,10 +6014,18 @@ function addSaveChrome(){
 }
 var _render2=render;
 render=function(){ _render2(); addSaveChrome(); applyBrand(); scheduleAutosave(); };
+var _svStartMap=startMap;
+startMap=function(mapId, fresh){
+  if(!inBoot) bootSaveHold=false; /* genuine map entry ends the boot hold */
+  return _svStartMap(mapId, fresh);
+};
+document.addEventListener("click",function(e){ if(e.target&&e.target.id==="btnCancelSelect") bootSaveHold=false; });
 var _boot2=bootGame;
 var creatorPrompted=false;
 bootGame=function(){
-  _boot2(); addSaveChrome(); applyBrand();
+  inBoot=true; bootSaveHold=true; /* the backdrop campaign this boot creates must not autosave over a real save */
+  try{ _boot2(); } finally { inBoot=false; }
+  addSaveChrome(); applyBrand();
   /* first-run flow: sign in -> mode select -> Company Creator -> picker */
   var ms=document.getElementById("modeScreen");
   if(ms){
@@ -5944,9 +6070,18 @@ bootGame=function(){
   </div>
 </div>
 <style>
-.phone-overlay{position:fixed;inset:0;z-index:65;display:flex;justify-content:flex-end;align-items:flex-end;padding:14px calc(14px + max(env(safe-area-inset-right,0px),0px)) calc(14px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))) 14px;pointer-events:none}
+/* z-index 85 (was 65): the bottom ops bar sits at z-70 and painted OVER the
+   phone's lower edge, eating every click on the home bar — the "Put phone
+   away" button was visible but unclickable and the panel trapped the
+   player. 85 keeps the phone above the ops bar and the modal (80) while
+   the Voice Call overlay (90) and offer modal (95) still sit above it. */
+.phone-overlay{position:fixed;inset:0;z-index:85;display:flex;justify-content:flex-end;align-items:flex-end;padding:14px calc(14px + max(env(safe-area-inset-right,0px),0px)) calc(14px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))) 14px;pointer-events:none}
 .phone-overlay.hidden{display:none!important}
-.phone-frame{pointer-events:auto;width:min(362px,94vw);height:min(730px,calc(100dvh - 28px));background:#0b0f14;border-radius:44px;padding:12px 11px 10px;box-shadow:0 30px 70px rgba(0,0,0,.55), inset 0 0 0 2px #2a3542;display:flex;flex-direction:column;gap:8px}
+/* height carries a vh fallback BEFORE the dvh line: a webview without dvh
+   support drops the dvh declaration entirely, the frame then sizes to its
+   content and runs past the fold. max-height caps it either way. */
+.phone-frame{pointer-events:auto;width:min(362px,94vw);height:min(730px,calc(100vh - 28px));height:min(730px,calc(100dvh - 28px));max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);background:#0b0f14;border-radius:44px;padding:12px 11px 10px;box-shadow:0 30px 70px rgba(0,0,0,.55), inset 0 0 0 2px #2a3542;display:flex;flex-direction:column;gap:8px}
+.ph-close{margin-left:auto;flex:none;width:26px;height:26px;min-height:26px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#eef4f8;font-size:14px;font-weight:800;line-height:1;cursor:pointer}
 .phone-notch{width:110px;height:20px;background:#0b0f14;border-radius:0 0 12px 12px;margin:-12px auto 0;position:relative;z-index:2;flex:none}
 .phone-screen{flex:1;overflow-y:auto;overscroll-behavior:contain;background:linear-gradient(170deg,#182635,#0f1a26 60%,#0c141d);color:#eef4f8;border-radius:30px;padding:14px 12px;font-family:"Barlow",sans-serif}
 .phone-home{flex:none;width:130px;height:5px;border-radius:99px;background:#5b6b7a;border:0;margin:2px auto 0;min-height:5px;padding:0;cursor:pointer}
@@ -6094,7 +6229,12 @@ function finExpenseLines(){
 function finVar(ev, salt){
   var F=finEnsure(); var r=seededRand(seedFor("fin|"+(F?F.month:1)+"|"+salt))();
   var spread=Math.max(1,Math.round(ev*0.5));
-  return Math.max(0, Math.round(ev+(r*2-1)*spread));
+  /* DEFECT FIX: the floor was 0, and for bandit signs (EV 1, spread 1) the
+     Month 1 seed rounds to exactly 0 — the $150 posted to the statement
+     and the channel delivered nothing at all. A channel that is ON and
+     billed always delivers at least one lead; the variance still swings
+     every larger channel exactly as before. */
+  return Math.max(1, Math.round(ev+(r*2-1)*spread));
 }
 function finMakeLead(nb, channelLabel, opts){
   opts=opts||{};
@@ -6171,8 +6311,12 @@ function finClose(){
         return;
       }
       var leadN=stmt.leads.reduce(function(a,l){return a+l.count;},0);
+      /* the notification names the channel, the neighborhood and where the
+         leads landed (defect fix) — floor now, or the pending queue that
+         delivers when that neighborhood's floor opens */
+      var leadTxt=leadN? " Marketing delivered: "+stmt.leads.map(function(l){ return l.count+" via "+l.channel+" in "+l.nbName+(l.waiting?" (waiting — lands when you open that floor)":" (on the floor and the Pipeline)"); }).join("; ")+"." : "";
       pushLesson(stmt.net>=0?"good":"bad","Month "+stmt.n+" closed — net "+(stmt.net>=0?"+":"")+fmt(stmt.net),
-        "Income "+fmt(stmt.totalIncome)+" against "+fmt(stmt.posted)+" of overhead. Statement filed in Financials."+(leadN?" "+leadN+" marketing lead(s) arrived with the new month.":""));
+        "Income "+fmt(stmt.totalIncome)+" against "+fmt(stmt.posted)+" of overhead. Statement filed in Financials."+leadTxt);
     }
   }catch(e){ if(window.console) console.warn("finClose", e); }
   F._closing=false; F.closeDue=false;
@@ -6446,7 +6590,11 @@ function phEnsure(){
     P.seeded=true;
     /* lender intro emails — the bench writes first, like real lenders do */
     LENDER_DEFS.slice(0,2).forEach(function(d,i){
-      P.emails.push({ id:"seed-lender-"+i, kind:"lender", lenderIdx:i, from:d.name, subject:"Bench intro — capital for your next takedown",
+      /* contactKey matches the Contacts record ("lender:"+i) so opening
+         this lender from Contacts lands on THIS thread — without it,
+         phOpenEmailFor found no match and spun up a second, empty thread,
+         and the original (with any pitch already sent in it) looked lost */
+      P.emails.push({ id:"seed-lender-"+i, kind:"lender", lenderIdx:i, contactKey:"lender:"+i, from:d.name, subject:"Bench intro — capital for your next takedown",
         msgs:[{from:"them", day:1, text:"We fund investors in markets like yours. When you have a contract that needs private money, pitch us right here in email — terms move with your track record. — "+d.name}], unread:true, attach:null });
     });
     var ag=(typeof AGENT_NAMES!=="undefined"&&AGENT_NAMES[0])||"K. Brennan, Realtor";
@@ -6518,7 +6666,12 @@ function phHead(title){
 function phStatusBar(){
   var co=(typeof loadCompany==="function")?loadCompany():null;
   var t=(typeof phClockLine==="function")?phClockLine():"Day "+S.day;
-  return "<div class='ph-status'><span>"+t+"</span><span>ASSIGNED OS</span></div>"
+  /* the time span carries id=phClock: the game clock's tick rewrites its
+     text while the phone is open (defect fix — the header used to freeze
+     at open time because nothing re-rendered the phone between taps).
+     The ✕ is the always-visible close affordance, present on every app
+     screen because every screen starts with this status bar. */
+  return "<div class='ph-status'><span id='phClock'>"+t+"</span><span>ASSIGNED OS</span><button type='button' class='ph-close' id='phCloseBtn' aria-label='Put phone away'>✕</button></div>"
     +(co?"<div class='ph-co'>"+logoSVG(co,30)+"</div>":"<div class='ph-co'><b>Your company</b></div>");
 }
 function phRender(){
@@ -6547,6 +6700,7 @@ function phRender(){
   else if(phUI.app==="ringing") phRenderRinging(scr);
   scr.querySelectorAll("[data-app]").forEach(function(x){ x.onclick=function(){ phUI.app=x.dataset.app; if(x.dataset.app==="sms") phEnsure().badges.sms=0; if(x.dataset.app==="email") phEnsure().badges.email=0; if(x.dataset.app==="socio") phEnsure().badges.dm=0; phRender(); }; });
   var bk=document.getElementById("phBack"); if(bk) bk.onclick=function(){ phUI.app="home"; phRender(); };
+  var cx=document.getElementById("phCloseBtn"); if(cx) cx.onclick=function(){ phClose(); };
 }
 function phEntryCard(e){
   var ch=phChannels(e);
@@ -6717,6 +6871,8 @@ function phOpenEmailFor(contactKey){
   var P=phEnsure();
   var e=phContacts().filter(function(x){return x.key===contactKey;})[0]; if(!e) return;
   var em=P.emails.filter(function(x){ return x.contactKey===contactKey; })[0];
+  if(!em&&e.lenderIdx!=null) em=P.emails.filter(function(x){ return x.kind==="lender"&&x.lenderIdx===e.lenderIdx; })[0];
+  if(em&&!em.contactKey) em.contactKey=contactKey;
   if(!em){
     em={ id:"em-"+contactKey, kind:e.kind, contactKey:contactKey, from:e.name, lenderIdx:(e.lenderIdx!=null?e.lenderIdx:null),
       subject:(e.kind==="lender"?"Private money — terms and a pitch":"Following up — "+(e.sub||"")),
@@ -6934,13 +7090,20 @@ render=function(){
   var ctl=document.querySelector("#gameWrap .controls");
   if(ctl&&!document.getElementById("btnPhone")){
     var b=document.createElement("button"); b.className="btn small"; b.id="btnPhone";
-    b.onclick=function(){ phOpen("home"); };
+    /* toggle, not open-only (defect fix): the middle-bar Phone button used
+       to call phOpen unconditionally, so with the phone up it could never
+       put it away. Now it closes an open phone and opens a closed one. */
+    b.onclick=function(){ var ov=document.getElementById("phoneOverlay"); if(ov&&!ov.classList.contains("hidden")) phClose(); else phOpen("home"); };
     ctl.appendChild(b);
   }
   var bp=document.getElementById("btnPhone");
   if(bp){ var n=phBadgeTotal(); bp.innerHTML="📱 Phone"+(n?" · "+n+" new":""); }
 };
 document.getElementById("phoneHomeBtn").addEventListener("click", phClose);
+/* fourth close path, for keyboards: Escape puts the phone away */
+document.addEventListener("keydown", function(ev){
+  if(ev.key==="Escape"){ var ov=document.getElementById("phoneOverlay"); if(ov&&!ov.classList.contains("hidden")) phClose(); }
+});
 </script>
 
 <style>
@@ -7226,12 +7389,26 @@ advanceDays=function(n){
   wxDistress();
 };
 function clockRenderText(){
+  /* the phone reads the SAME live clock (defect fix): clockTick runs this
+     every 40ms, and the phone's header span is rewritten in place — the
+     phone used to render its clock once at open and never again. */
+  var pc=document.getElementById("phClock");
+  if(pc&&typeof S!=="undefined"&&S&&typeof phClockLine==="function") pc.textContent=phClockLine();
   var tc=document.getElementById("timeCluster"); if(!tc||typeof S==="undefined"||!S) return;
   var dayIdx=Math.floor(clockState.disp/1440);
   var d=wxDate(dayIdx), mins=clockState.disp%1440;
   var h=Math.floor(mins/60), mm=mins%60, ap=h>=12?"PM":"AM", h12=h%12===0?12:h%12;
   var season=wxSeasonOf(d.getUTCMonth());
-  var w=wxFor(S.mapObj, dayIdx);
+  /* DEFECT FIX: the actual-weather chip used to read wxFor for the DISPLAY
+     clock's day (dayIdx, from the animated clockState.disp). That day lags
+     the game day while the clock sweeps after an advance — and freezes on
+     the old day indefinitely if the player pauses mid-sweep — so the chip
+     showed a different date's seeded weather than the forecast's entry for
+     the same date (condition often matched, temperature didn't). The chip
+     now reads the game day itself, wxTodayIdx() — the identical index the
+     forecast is built from, so forecast and actual are the same wxFor
+     result for a date by construction. */
+  var w=wxFor(S.mapObj, wxTodayIdx());
   var el;
   if(el=document.getElementById("tcDow")) el.textContent=WX_DOW[(d.getUTCDay()+6)%7];
   if(el=document.getElementById("tcTime")) el.textContent=h12+":"+("0"+mm).slice(-2)+" "+ap;
