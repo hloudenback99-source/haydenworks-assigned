@@ -1192,6 +1192,14 @@ function drawPocketBase(g,nb,T,opts){
   const dark=!!opts.dark;
   g.fillStyle=dark?"#2c4634":(nb.cls==="D"?"#a3ad68":"#96c176");
   g.fillRect(T.x0,T.y0,T.pw,T.ph);
+  /* lawn grain + worn-district dirt (texture pass, Dec 31): seeded speckle
+     over the grass base, patchy bare dirt in Class D pockets */
+  (function(){
+    const rnd=seededRand(seedFor(nb.id+"|lawn"));
+    for(let i=0;i<2600;i++){ g.globalAlpha=0.05+rnd()*0.09; g.fillStyle=rnd()<0.5?(dark?"#1d3325":"#7ba75e"):(dark?"#3d5c42":"#a9c184"); const s=1+rnd()*3; g.fillRect(T.x0+rnd()*T.pw,T.y0+rnd()*T.ph,s,s); }
+    g.globalAlpha=1;
+    if(nb.cls==="D"||nb.cls==="C"){ const n=nb.cls==="D"?30:14; for(let i=0;i<n;i++){ g.globalAlpha=0.10+rnd()*0.14; g.fillStyle=dark?"#4a3b28":"#8a6f47"; g.beginPath(); g.ellipse(T.x0+rnd()*T.pw,T.y0+rnd()*T.ph,6+rnd()*22,4+rnd()*13,rnd()*3,0,7); g.fill(); } g.globalAlpha=1; }
+  })();
   pk.wat.forEach(function(p){ pocketPoly(g,T,p,dark?"#33506e":"#8fc0e8"); });
   pk.grn.forEach(function(p){ pocketPoly(g,T,p,dark?"#274435":"#6f9e52"); });
   g.fillStyle=dark?"rgba(215,205,185,.45)":"rgba(122,106,84,.40)";
@@ -1207,8 +1215,13 @@ function drawPocketBase(g,nb,T,opts){
      pocket's true scale those drew residential streets ~0.5 world units wide
      against ~4-unit houses (real streets run ~0.5–0.8x a house width). Shared by
      the painting and the floor texture, so both views widen together. */
-  pk.roads.forEach(function(r){ g.strokeStyle=dark?"#4a5a6c":"#d3dbe0"; g.lineWidth=Math.max(2.4,r[0]*0.040*T.pw); pocketLine(g,T,r[1]); });
-  pk.roads.forEach(function(r){ g.strokeStyle=dark?"#26374a":"#5d7185"; g.lineWidth=Math.max(1.6,r[0]*0.031*T.pw); pocketLine(g,T,r[1]); });
+  /* STREET SECTION (texture pass): light-grey concrete sidewalk/curb
+     underlay wider than the asphalt, so every road reads road-vs-sidewalk;
+     asphalt is a dark mid-grey with a per-street tonal shift, never one
+     flat fill for the whole map. */
+  pk.roads.forEach(function(r){ g.strokeStyle=dark?"#4d5a66":"#c7ced1"; g.lineWidth=Math.max(2.6,r[0]*0.044*T.pw); pocketLine(g,T,r[1]); });
+  pk.roads.forEach(function(r,ri){ const rnd=seededRand(seedFor(nb.id+"|asph|"+ri)); const l=dark? 15+rnd()*7 : 30+rnd()*9; g.strokeStyle="rgb("+Math.round(l*0.92)+","+Math.round(l*0.98)+","+Math.round(l*1.1)+")"; g.lineWidth=Math.max(1.6,r[0]*0.031*T.pw); pocketLine(g,T,r[1]); });
+  if(!opts.noDress) drawRoadDressing(g,nb,T,dark);
   if(opts.labels&&pk.names){
     g.textAlign="center"; g.textBaseline="middle";
     pk.names.forEach(function(nm){
@@ -1221,6 +1234,82 @@ function drawPocketBase(g,nb,T,opts){
       g.restore();
     });
   }
+}
+/* ROAD DRESSING (texture pass): markings, patching and crosswalks painted
+   into the same canvas the painting and the 3D ground share. Arterials
+   (width class >= 1.9) get double-yellow centre lines, mid streets white
+   lane dashes, residential streets none — as built. Zebra crosswalks sit
+   at computed polyline intersections; East Nashville's Five Points
+   crossing is red-brick paver, per the real intersection. Tar-snake
+   cracks, patch rectangles and oil stains are seeded per map. Street
+   names are painted ON the asphalt (faded white paint) on the 3D floor
+   texture only — the painting keeps its halo labels. */
+function drawRoadDressing(g,nb,T,dark){
+  const pk=pocketOf(nb); if(!pk||!pk.roads) return;
+  const segs=[];
+  pk.roads.forEach(function(r,ri){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){ const x1=T.X(a[i]/1000),y1=T.Y(a[i+1]/1000),x2=T.X(a[i+2]/1000),y2=T.Y(a[i+3]/1000); const len=Math.hypot(x2-x1,y2-y1); if(len>4) segs.push({x1:x1,y1:y1,x2:x2,y2:y2,w:r[0],ri:ri,len:len}); } });
+  if(!segs.length) return;
+  const roadPx=function(w){ return Math.max(1.6,w*0.031*T.pw); };
+  /* patching, tar snakes, stains — seeded wear on the asphalt itself */
+  const rnd=seededRand(seedFor(nb.id+"|roadwear"));
+  for(let i=0;i<52;i++){
+    const s=segs[Math.floor(rnd()*segs.length)]; if(!s) break;
+    const f=rnd(), px=s.x1+(s.x2-s.x1)*f, py=s.y1+(s.y2-s.y1)*f, ang=Math.atan2(s.y2-s.y1,s.x2-s.x1), rp=roadPx(s.w);
+    g.save(); g.translate(px,py); g.rotate(ang);
+    if(rnd()<0.45){ g.fillStyle="rgba(16,18,22,"+(0.13+rnd()*0.13)+")"; g.fillRect(-rp*(0.3+rnd()*0.5),-rp*0.5,rp*(0.6+rnd()*1.1),rp); }
+    else { g.strokeStyle="rgba(12,13,17,"+(0.22+rnd()*0.18)+")"; g.lineWidth=1.4+rnd()*1.4; g.beginPath(); g.moveTo(-rp*0.7,0); g.quadraticCurveTo(0,(rnd()-0.5)*rp*0.9,rp*0.7,(rnd()-0.5)*rp*0.5); g.stroke(); }
+    g.restore();
+  }
+  /* centre lines + lane dashes */
+  segs.forEach(function(s){
+    const rp=roadPx(s.w), dx=s.x2-s.x1, dy=s.y2-s.y1, nx=-dy/s.len, ny=dx/s.len;
+    if(s.w>=1.9){
+      g.strokeStyle=dark?"rgba(185,143,29,.9)":"rgba(216,169,31,.92)"; g.lineWidth=Math.max(1.1,rp*0.055);
+      [-0.10,0.10].forEach(function(o){ g.beginPath(); g.moveTo(s.x1+nx*rp*o,s.y1+ny*rp*o); g.lineTo(s.x2+nx*rp*o,s.y2+ny*rp*o); g.stroke(); });
+    } else if(s.w>=1.3){
+      g.strokeStyle=dark?"rgba(210,220,228,.55)":"rgba(240,244,246,.66)"; g.lineWidth=Math.max(1,rp*0.05);
+      g.beginPath();
+      const dash=Math.max(9,T.pw*0.014), gap=dash*0.9; let d0=rndDashOff(s);
+      for(let d=d0;d<s.len-3;d+=dash+gap){ const f0=d/s.len, f1=Math.min(1,(d+dash)/s.len); g.moveTo(s.x1+dx*f0,s.y1+dy*f0); g.lineTo(s.x1+dx*f1,s.y1+dy*f1); }
+      g.stroke();
+    }
+  });
+  function rndDashOff(s){ return ((s.x1*7+s.y1*13)%17); }
+  /* crosswalks at real polyline intersections (segment-segment) */
+  const pts=[];
+  for(let i=0;i<segs.length;i++) for(let j=i+1;j<segs.length;j++){
+    const a=segs[i], b=segs[j]; if(a.ri===b.ri) continue;
+    const d=(a.x2-a.x1)*(b.y2-b.y1)-(a.y2-a.y1)*(b.x2-b.x1); if(Math.abs(d)<0.001) continue;
+    const t=((b.x1-a.x1)*(b.y2-b.y1)-(b.y1-a.y1)*(b.x2-b.x1))/d, u=((b.x1-a.x1)*(a.y2-a.y1)-(b.y1-a.y1)*(a.x2-a.x1))/d;
+    if(t<0.02||t>0.98||u<0.02||u>0.98) continue;
+    const px=a.x1+t*(a.x2-a.x1), py=a.y1+t*(a.y2-a.y1);
+    if(pts.some(function(p){ return Math.hypot(p[0]-px,p[1]-py)<T.pw*0.045; })) continue;
+    pts.push([px,py,a,b]);
+    if(pts.length>=16) break;
+  }
+  const paver=(nb.id==="east-nashville");
+  pts.forEach(function(p){
+    const a=p[2], rp=roadPx(a.w), ang=Math.atan2(a.y2-a.y1,a.x2-a.x1);
+    g.save(); g.translate(p[0],p[1]); g.rotate(ang);
+    for(let k=-2;k<=2;k++){
+      if(paver){ g.fillStyle="rgba(154,90,72,.88)"; g.fillRect(k*rp*0.21- rp*0.075,-rp*0.52,rp*0.15,rp*1.04); g.fillStyle="rgba(70,40,32,.35)"; g.fillRect(k*rp*0.21-rp*0.075,-rp*0.52,rp*0.15,1.4); }
+      else { g.fillStyle=dark?"rgba(200,212,220,.6)":"rgba(242,246,248,.82)"; g.fillRect(k*rp*0.21-rp*0.075,-rp*0.52,rp*0.15,rp*1.04); }
+    }
+    g.restore();
+  });
+}
+/* painted street names — called by drawPocketTexture with its own flag */
+function drawStreetPaint(g,nb,T,dark){
+  const pk=pocketOf(nb); if(!pk||!pk.names) return;
+  g.textAlign="center"; g.textBaseline="middle";
+  pk.names.forEach(function(nm){
+    const x=T.X(nm[1]/1000), y=T.Y(nm[2]/1000);
+    g.save(); g.translate(x,y); g.rotate(-(nm[3]||0)*Math.PI/180);
+    g.font="700 "+Math.max(10,T.pw*0.017)+"px 'Barlow Condensed', sans-serif";
+    g.fillStyle=dark?"rgba(214,224,232,.34)":"rgba(245,247,244,.5)";
+    g.fillText(nm[0].toUpperCase().split("").join(" "),0,0);
+    g.restore();
+  });
 }
 function seededRand(seed){ let a=seed>>>0; return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 function seedFor(id){ let h=2166136261; for(let i=0;i<id.length;i++){ h^=id.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
@@ -2439,13 +2528,177 @@ function roofGeometry(w,d,h){
   const geo=new THREE.ExtrudeGeometry(shape,{depth:d,bevelEnabled:false});
   geo.translate(0,0,-d/2); return geo;
 }
-function makeTree(x,z,s){
+/* ================= PROCEDURAL TEXTURE & MATERIAL SYSTEM (Dec 31, 2026) ====
+   Correction build for the Street View fidelity audit: the game shipped
+   with NO textures — every surface a flat solid color. This system
+   generates shared canvas textures at runtime (no external imagery ships;
+   Street View was reference only): regional brick with coursing, mortar
+   and per-brick tone jitter, greystone ashlar, stucco grain, painted-wood
+   siding, shingle / slate / barrel-tile / flat-gravel roofs, lawn grain,
+   mullioned glass, plywood boarding, limestone. Wall and roof textures
+   bake their regional colour; sync3D's stage/quality logic then multiplies
+   near-white tints over them, so pipeline legibility survives. Siding is a
+   luminance map — the existing arch palette tints it, with a per-house
+   jitter (West End's weathered whites and yellows). Worn variants carry
+   stains, peeling paint and patching for Class C/D stock. */
+const TEXC={};
+function canvasTex(key,w,h,draw,rx,ry){
+  if(TEXC[key]) return TEXC[key];
+  const c=document.createElement("canvas"); c.width=w; c.height=h;
+  draw(c.getContext("2d"),w,h);
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; if(rx) t.repeat.set(rx,ry||rx); t.anisotropy=4;
+  TEXC[key]=t; return t;
+}
+function jitCol(rnd,hex,amt){ const c=new THREE.Color(hex); const f=1+(rnd()*2-1)*amt; c.r=clamp(c.r*f,0,1); c.g=clamp(c.g*f,0,1); c.b=clamp(c.b*f,0,1); return "#"+c.getHexString(); }
+function texSpeckle(g,w,h,rnd,n,cols,aMax,sMax){ for(let i=0;i<n;i++){ g.globalAlpha=0.10+rnd()*aMax; g.fillStyle=cols[Math.floor(rnd()*cols.length)]; const s=1+rnd()*sMax; g.fillRect(rnd()*w,rnd()*h,s,s); } g.globalAlpha=1; }
+function wearStains(g,w,h,rnd,n,peel){
+  for(let i=0;i<n;i++){ const x=rnd()*w,y=rnd()*h*0.6; const gr=g.createLinearGradient(x,y,x,y+34+rnd()*80); gr.addColorStop(0,"rgba(40,32,24,0.32)"); gr.addColorStop(1,"rgba(40,32,24,0)"); g.fillStyle=gr; g.fillRect(x-4-rnd()*8,y,8+rnd()*18,34+rnd()*80); }
+  if(peel) for(let i=0;i<6;i++){ g.fillStyle="rgba(228,218,198,0.20)"; g.beginPath(); g.ellipse(rnd()*w,rnd()*h,8+rnd()*22,5+rnd()*13,rnd()*3,0,7); g.fill(); }
+}
+function brickDraw(base,mortar,worn,wash){
+  return function(g,w,h){
+    const rnd=seededRand(seedFor("brick|"+base+"|"+worn));
+    g.fillStyle=mortar; g.fillRect(0,0,w,h);
+    const bh=16,bw=42;
+    for(let y=0,row=0;y<h;y+=bh,row++){ const off=(row%2)*bw/2;
+      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.14); g.fillRect(x+off+1.5,y+1.5,bw-3,bh-3);
+        if(rnd()<0.15){ g.fillStyle=jitCol(rnd,base,0.22); g.globalAlpha=0.45; g.fillRect(x+off+4,y+3,bw-9,bh-7); g.globalAlpha=1; } } }
+    texSpeckle(g,w,h,rnd,420,["#000000","#ffffff","#5a3a28"],0.10,2);
+    if(wash){ g.fillStyle="rgba(236,231,220,"+wash+")"; g.fillRect(0,0,w,h); }
+    if(worn) wearStains(g,w,h,rnd,9,true);
+  };
+}
+function ashlarDraw(base,mortar,bw,bh,worn){
+  return function(g,w,h){
+    const rnd=seededRand(seedFor("ashlar|"+base+"|"+bw+"|"+worn));
+    g.fillStyle=mortar; g.fillRect(0,0,w,h);
+    for(let y=0,row=0;y<h;y+=bh,row++){ const off=(row%2)*bw/2;
+      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.07); g.fillRect(x+off+2,y+2,bw-4,bh-4); } }
+    texSpeckle(g,w,h,rnd,900,["#6a6255","#ffffff","#8a8272"],0.08,2);
+    if(worn) wearStains(g,w,h,rnd,7,false);
+  };
+}
+function stuccoDraw(base,worn){
+  return function(g,w,h){
+    const rnd=seededRand(seedFor("stucco|"+base+"|"+worn));
+    g.fillStyle=base; g.fillRect(0,0,w,h);
+    texSpeckle(g,w,h,rnd,5200,["#ffffff","#d8c9a4","#b8a67e"],0.07,1.6);
+    if(worn) wearStains(g,w,h,rnd,6,true);
+  };
+}
+function sidingDraw(worn){
+  return function(g,w,h){
+    const rnd=seededRand(seedFor("siding|"+worn));
+    const rows=10, rh=h/rows;
+    for(let r=0;r<rows;r++){ const l=0.86+rnd()*0.13; g.fillStyle="rgb("+Math.round(238*l)+","+Math.round(233*l)+","+Math.round(220*l)+")"; g.fillRect(0,r*rh,w,rh);
+      g.fillStyle="rgba(70,58,44,0.55)"; g.fillRect(0,(r+1)*rh-2,w,2);
+      g.fillStyle="rgba(255,255,255,0.35)"; g.fillRect(0,r*rh,w,1.4);
+      for(let s=0;s<7;s++){ g.strokeStyle="rgba(120,105,80,"+(0.05+rnd()*0.08)+")"; g.lineWidth=1; const yy=r*rh+rnd()*rh; g.beginPath(); g.moveTo(rnd()*w*0.5,yy); g.lineTo(w*0.5+rnd()*w*0.5,yy+(rnd()-0.5)*2); g.stroke(); } }
+    if(worn){ wearStains(g,w,h,rnd,8,true); for(let i=0;i<10;i++){ g.fillStyle="rgba(105,90,66,0.25)"; g.fillRect(rnd()*w,h-rnd()*h*0.3,3+rnd()*14,2); } }
+  };
+}
+function shingleDraw(base,worn){
+  return function(g,w,h){
+    const rnd=seededRand(seedFor("shingle|"+base));
+    g.fillStyle="#3f3a34"; g.fillRect(0,0,w,h);
+    const rh=18, tw=30;
+    for(let y=0,row=0;y<h;y+=rh,row++){ const off=(row%2)*tw/2;
+      for(let x=-tw;x<w+tw;x+=tw){ g.fillStyle=jitCol(rnd,base,worn?0.2:0.13); g.fillRect(x+off+1,y+1,tw-2,rh-2); } }
+    texSpeckle(g,w,h,rnd,1500,["#000000","#8a8074","#ffffff"],0.09,2);
+    if(worn) for(let i=0;i<7;i++){ g.fillStyle="rgba(24,22,18,0.28)"; g.beginPath(); g.ellipse(rnd()*w,rnd()*h,12+rnd()*26,6+rnd()*12,rnd()*3,0,7); g.fill(); }
+  };
+}
+function buildTextures(){
+  if(TEXC._built) return TEXC; TEXC._built=true;
+  TEXC.brickSTL =canvasTex("brickSTL",256,256,brickDraw("#9a4a34","#c9b6a2",false),5,3);
+  TEXC.brickSTLW=canvasTex("brickSTLW",256,256,brickDraw("#8d4433","#bfae9c",true),5,3);
+  TEXC.brickBuff =canvasTex("brickBuff",256,256,brickDraw("#c2a06e","#d8cbb2",false),5,3);
+  TEXC.brickBuffW=canvasTex("brickBuffW",256,256,brickDraw("#b28e5c","#cbbca4",true),5,3);
+  TEXC.brickBham =canvasTex("brickBham",256,256,brickDraw("#8f4a38","#c4b096",false),5,3);
+  TEXC.brickBhamW=canvasTex("brickBhamW",256,256,brickDraw("#83422f","#b7a58c",true),5,3);
+  TEXC.painted   =canvasTex("paintedBrick",256,256,brickDraw("#a89880","#ddd4c2",false,0.38),5,3);
+  TEXC.paintedW  =canvasTex("paintedBrickW",256,256,brickDraw("#9a8872","#d2c6b0",true,0.34),5,3);
+  TEXC.grey      =canvasTex("greystone",256,256,ashlarDraw("#b3ac9e","#8f887b",86,42,false),3,2);
+  TEXC.greyW     =canvasTex("greystoneW",256,256,ashlarDraw("#a39b8b","#847c6e",86,42,true),3,2);
+  TEXC.stone     =canvasTex("limestone",256,256,ashlarDraw("#c6bfa9","#a29a83",64,32,false),3,1);
+  TEXC.stucco    =canvasTex("stucco",256,256,stuccoDraw("#efe2c2",false),2,2);
+  TEXC.stuccoW   =canvasTex("stuccoW",256,256,stuccoDraw("#e3d3ae",true),2,2);
+  TEXC.siding    =canvasTex("siding",256,256,sidingDraw(false),3,2);
+  TEXC.sidingW   =canvasTex("sidingW",256,256,sidingDraw(true),3,2);
+  TEXC.shingle   =canvasTex("shingle",256,256,shingleDraw("#6e5a49",false),4,3);
+  TEXC.shingleW  =canvasTex("shingleW",256,256,shingleDraw("#63503f",true),4,3);
+  TEXC.slate     =canvasTex("slate",256,256,shingleDraw("#5d6a76",false),5,4);
+  TEXC.tile      =canvasTex("tile",256,256,function(g,w,h){ const rnd=seededRand(seedFor("tile")); const tw=24;
+      for(let x=0;x<w;x+=tw){ const gr=g.createLinearGradient(x,0,x+tw,0); gr.addColorStop(0,"#8a4630"); gr.addColorStop(0.45,"#c07a52"); gr.addColorStop(0.55,"#b56a45"); gr.addColorStop(1,"#7c3e28"); g.fillStyle=gr; g.fillRect(x,0,tw,h); }
+      for(let y=0;y<h;y+=42){ g.fillStyle="rgba(60,26,16,0.4)"; g.fillRect(0,y,w,2.4); }
+      texSpeckle(g,w,h,rnd,700,["#5e2c1c","#e0a37c"],0.10,2); },4,3);
+  TEXC.flat      =canvasTex("flatRoof",256,256,function(g,w,h){ const rnd=seededRand(seedFor("flatroof")); g.fillStyle="#4c4741"; g.fillRect(0,0,w,h); texSpeckle(g,w,h,rnd,4200,["#6a655c","#37332e","#7d7668"],0.16,2); g.strokeStyle="rgba(20,18,16,0.5)"; g.lineWidth=2; g.strokeRect(4,4,w-8,h-8); },2,2);
+  TEXC.lawn      =canvasTex("lawn",256,256,function(g,w,h){ const rnd=seededRand(seedFor("lawnTex")); g.fillStyle="#8fbf74"; g.fillRect(0,0,w,h); texSpeckle(g,w,h,rnd,3600,["#6f9e52","#a9cc8d","#7cab66"],0.14,2.4); },3,3);
+  TEXC.lawnPatchy=canvasTex("lawnPatchy",256,256,function(g,w,h){ const rnd=seededRand(seedFor("lawnPatchy")); g.fillStyle="#93a15e"; g.fillRect(0,0,w,h); texSpeckle(g,w,h,rnd,3000,["#6f9e52","#a9a06a","#8a6f47"],0.16,2.4); for(let i=0;i<16;i++){ g.fillStyle="rgba(122,95,58,"+(0.14+rnd()*0.2)+")"; g.beginPath(); g.ellipse(rnd()*w,rnd()*h,8+rnd()*26,5+rnd()*15,rnd()*3,0,7); g.fill(); } },3,3);
+  TEXC.glass     =canvasTex("glass",128,128,function(g,w,h){ const gr=g.createLinearGradient(0,0,0,h); gr.addColorStop(0,"#3d5a74"); gr.addColorStop(0.55,"#24384c"); gr.addColorStop(1,"#18293c"); g.fillStyle=gr; g.fillRect(0,0,w,h);
+      g.fillStyle="rgba(210,230,245,0.20)"; g.beginPath(); g.moveTo(14,h); g.lineTo(58,0); g.lineTo(84,0); g.lineTo(40,h); g.closePath(); g.fill();
+      g.fillStyle="#e8e4da"; g.fillRect(0,0,w,7); g.fillRect(0,h-7,w,7); g.fillRect(0,0,7,h); g.fillRect(w-7,0,7,h); g.fillRect(w/2-3,0,6,h); g.fillRect(0,h/2-3,w,6); },1,1);
+  TEXC.plywood   =canvasTex("plywood",128,128,function(g,w,h){ const rnd=seededRand(seedFor("plywood")); g.fillStyle="#b08c5a"; g.fillRect(0,0,w,h); for(let i=0;i<26;i++){ g.strokeStyle="rgba(110,80,45,"+(0.12+rnd()*0.16)+")"; g.lineWidth=1; const y=rnd()*h; g.beginPath(); g.moveTo(0,y); g.bezierCurveTo(w*0.3,y+3,w*0.6,y-3,w,y+2); g.stroke(); } texSpeckle(g,w,h,rnd,240,["#7c5c33","#cda96e"],0.12,2); },1,1);
+  TEXC.concrete  =canvasTex("concrete",128,128,function(g,w,h){ const rnd=seededRand(seedFor("concrete")); g.fillStyle="#c2c7c2"; g.fillRect(0,0,w,h); texSpeckle(g,w,h,rnd,1500,["#9aa29c","#dde1dc","#878f8a"],0.12,1.8); },2,2);
+  TEXC.awning    =canvasTex("awning",128,64,function(g,w,h){ for(let x=0,i=0;x<w;x+=16,i++){ g.fillStyle=i%2?"#f0ead8":"#3d5c46"; g.fillRect(x,0,16,h); } g.fillStyle="rgba(0,0,0,0.16)"; g.fillRect(0,h-8,w,8); },2,1);
+  return TEXC;
+}
+/* per-property wear, seeded and stable: class sets the base (D stock is
+   worn, A stock is kept), the property's own seed rolls the rest. Rehab
+   (quality tier >= 2) visibly cleans it up in sync3D. */
+function wearLevelFor(p,nb){
+  const cls=nb?nb.cls:"B";
+  const rnd=seededRand(seedFor("wear|"+p.id+"|"+p.addr));
+  const base={A:0.04,B:0.16,C:0.38,D:0.62}[cls]||0.2;
+  return clamp(base+rnd()*0.34,0,1);
+}
+function wallTexFor(nb,idx,worn){
+  buildTextures();
+  const a=nb?nb.arch:"brick", id=nb?nb.id:"";
+  if(id==="west-end-bham"&&idx%3===0) return {map:worn?TEXC.brickBhamW:TEXC.brickBham, cleanMap:TEXC.brickBham, colored:true};
+  if(a==="greystone"||(id==="englewood"&&idx%3!==2)) return {map:worn?TEXC.greyW:TEXC.grey, cleanMap:TEXC.grey, colored:true};
+  if(a==="stucco") return {map:worn?TEXC.stuccoW:TEXC.stucco, cleanMap:TEXC.stucco, colored:true};
+  if(a==="craftsman"||a==="shotgun"||a==="foursquare"){
+    if(idx%2===0) return {map:worn?TEXC.paintedW:TEXC.painted, cleanMap:TEXC.painted, colored:true};
+    return {map:worn?TEXC.sidingW:TEXC.siding, cleanMap:TEXC.siding, colored:false};
+  }
+  if(a==="ranch"){
+    if(idx%3===2) return {map:worn?TEXC.sidingW:TEXC.siding, cleanMap:TEXC.siding, colored:false};
+    return {map:worn?TEXC.brickSTLW:TEXC.brickSTL, cleanMap:TEXC.brickSTL, colored:true};
+  }
+  if(a==="prairie") return {map:worn?TEXC.stuccoW:TEXC.stucco, cleanMap:TEXC.stucco, colored:true};
+  if(id==="englewood"||id==="oak-park") return {map:worn?TEXC.brickBuffW:TEXC.brickBuff, cleanMap:TEXC.brickBuff, colored:true};
+  return {map:worn?TEXC.brickSTLW:TEXC.brickSTL, cleanMap:TEXC.brickSTL, colored:true};
+}
+function makeTree(x,z,s,kind,seedN){
   const grp=new THREE.Group();
-  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.14*s,0.18*s,1.1*s,6), new THREE.MeshStandardMaterial({color:0x6b4a2f,roughness:.9}));
-  trunk.position.y=0.55*s; trunk.castShadow=true; grp.add(trunk);
-  const folMat=new THREE.MeshStandardMaterial({color: isDarkMode()?0x2f6b46:0x3e8a57, roughness:.9});
-  const f1=new THREE.Mesh(new THREE.SphereGeometry(0.95*s,10,8), folMat); f1.position.y=1.75*s; f1.castShadow=true; grp.add(f1);
-  const f2=new THREE.Mesh(new THREE.SphereGeometry(0.65*s,9,7), folMat); f2.position.set(0.55*s,1.35*s,0.25*s); f2.castShadow=true; grp.add(f2);
+  const rnd=seededRand(seedFor("tree|"+(seedN||0)+"|"+Math.round(x*7)+"|"+Math.round(z*7)));
+  grp.userData.folMats=[];
+  const trunkMat=new THREE.MeshStandardMaterial({color:0x6b4a2f,roughness:.95});
+  if(kind==="palm"){
+    const h=(2.7+rnd()*0.8)*s, segs=5; let px=0;
+    for(let i=0;i<segs;i++){ const seg=new THREE.Mesh(new THREE.CylinderGeometry(0.085*s,0.12*s,h/segs,6), trunkMat); seg.position.set(px,(i+0.5)*h/segs,0); seg.rotation.z=0.055; seg.castShadow=true; grp.add(seg); px+=Math.sin(0.055)*h/segs; }
+    const frondMat=new THREE.MeshStandardMaterial({color:0x3f7d3a,roughness:.9,side:THREE.DoubleSide});
+    grp.userData.folMats.push({mat:frondMat, base:new THREE.Color(0x3f7d3a)});
+    for(let i=0;i<8;i++){ const fr=new THREE.Mesh(new THREE.PlaneGeometry(1.9*s,0.3*s), frondMat); const a=i/8*Math.PI*2+rnd()*0.5;
+      fr.position.set(px+Math.cos(a)*0.68*s, h+0.1*s, Math.sin(a)*0.68*s); fr.rotation.order="YXZ"; fr.rotation.y=-a+Math.PI/2; fr.rotation.x=-0.55-rnd()*0.35; fr.castShadow=true; grp.add(fr); }
+    grp.position.set(x,0.09,z); return grp;
+  }
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.13*s,0.19*s,1.15*s,6), trunkMat);
+  trunk.position.y=0.57*s; trunk.castShadow=true; grp.add(trunk);
+  /* irregular multi-blob canopy — no two trees alike; oak spreads wide,
+     maple rounds up, both flat-shaded with per-blob tone jitter */
+  const baseCol=kind==="maple"?0x5d8a3c:0x47793a, blobs=kind==="oak"?5:4;
+  for(let i=0;i<blobs;i++){
+    const col=new THREE.Color(baseCol); const f=0.84+rnd()*0.36; col.r=clamp(col.r*f,0,1); col.g=clamp(col.g*f,0,1); col.b=clamp(col.b*f,0,1);
+    const m=new THREE.MeshStandardMaterial({color:col.getHex(), roughness:.95, flatShading:true});
+    grp.userData.folMats.push({mat:m, base:col.clone()});
+    const r=(i===0?0.95:0.55+rnd()*0.42)*s*(kind==="oak"?1.12:1);
+    const b=new THREE.Mesh(new THREE.IcosahedronGeometry(r,1), m);
+    b.position.set((rnd()-0.5)*1.15*s,(1.55+rnd()*0.8)*s,(rnd()-0.5)*1.15*s);
+    b.scale.y=0.82; b.castShadow=true; grp.add(b);
+  }
   grp.position.set(x,0.09,z); return grp;
 }
 function makeStreetlight(x,z){
@@ -2509,11 +2762,13 @@ function buildStaticScene(){
    positions (lotPos) as the only full 3D models. Rebuilt whenever the map
    changes. */
 function drawPocketTexture(nb){
-  const cv=document.createElement("canvas"); cv.width=1024; cv.height=1024;
+  const cv=document.createElement("canvas"); cv.width=2048; cv.height=2048;
   const g=cv.getContext("2d");
-  g.fillStyle=isDarkMode()?"#223528":"#7cab66"; g.fillRect(0,0,1024,1024);
-  drawPocketBase(g,nb,pocketTransform(1024,1024,nb),{labels:false, dark:isDarkMode()});
-  const t=new THREE.CanvasTexture(cv); t.anisotropy=4; return t;
+  g.fillStyle=isDarkMode()?"#223528":"#7cab66"; g.fillRect(0,0,2048,2048);
+  const T=pocketTransform(2048,2048,nb);
+  drawPocketBase(g,nb,T,{labels:false, dark:isDarkMode()});
+  drawStreetPaint(g,nb,T,isDarkMode());
+  const t=new THREE.CanvasTexture(cv); t.anisotropy=8; return t;
 }
 function buildPocketLayer(){
   if(!T3||!S||!S.mapObj) return;
@@ -2539,10 +2794,18 @@ function buildPocketLayer(){
   const padN=(S&&S.props&&S.props.length)?S.props.length:6;
   const ld=lotDims(nb);
   T3.lotLines=[];
+  /* lawn pads carry the lawn-grain texture (patchy/dormant-prone in C/D);
+     the lamp colour is set per neighborhood — sodium orange where the
+     real streets still burn orange (C/D + older grids), LED white in A */
+  buildTextures();
+  const lotMat=new THREE.MeshStandardMaterial({map:(nb.cls==="C"||nb.cls==="D")?TEXC.lawnPatchy:TEXC.lawn, roughness:1});
+  T3.lotMat=lotMat; if(T3.staticMats) T3.staticMats.lot=lotMat;
+  T3.lampHex=(nb.cls==="A")?0xdfe9ff:(nb.cls==="B")?0xe9eef2:0xff9e45;
+  T3.foliage=[];
   for(let i=0;i<padN;i++){
     const pos=lotPos(i);
     const hw=ld.w/2, hd=ld.d/2;
-    const pad=new THREE.Mesh(new THREE.BoxGeometry(ld.w,0.16,ld.d), T3.staticMats.lot);
+    const pad=new THREE.Mesh(new THREE.BoxGeometry(ld.w,0.16,ld.d), lotMat);
     pad.position.set(pos.x,0.08,pos.z); pad.rotation.y=(pos.rot||0)*Math.PI/180; pad.receiveShadow=true; grp.add(pad);
     const lg=new THREE.BufferGeometry();
     lg.setAttribute("position", new THREE.Float32BufferAttribute([-hw,0,-hd, hw,0,-hd, hw,0,hd, -hw,0,hd],3));
@@ -2598,18 +2861,21 @@ function buildPocketLayer(){
      Performance: shared unit geometries + a small shared material palette,
      no cast shadows, counts = the pocket's real footprint count (<=42). */
   const _ambForm=regionalForm(nb);
-  const ambMats=[_ambForm.wall,0xd9cbae,0xbfae94,0xa8b0a4,0xc4a183].map(function(c){ return new THREE.MeshStandardMaterial({color:c, roughness:.92}); });
-  const ambRoofMats=[_ambForm.roofCol,0x5d4a36,0x44586c].map(function(c){ return new THREE.MeshStandardMaterial({color:c, roughness:.85}); });
-  const ambWinMat=new THREE.MeshStandardMaterial({color:0x2c4256, roughness:.3, emissive:0x000000, emissiveIntensity:1});
+  const _ambWall=wallTexFor(nb,0,false);
+  const ambMats=[_ambWall.map,TEXC.stucco,TEXC.painted,TEXC.grey].map(function(tx){ return new THREE.MeshStandardMaterial({map:tx, color:0xffffff, roughness:.92}); });
+  ambMats.push(new THREE.MeshStandardMaterial({map:TEXC.siding, color:0xd9cdb2, roughness:.92}));
+  const ambRoofMats=[TEXC.shingle,TEXC.flat,TEXC.shingleW].map(function(tx,i){ return new THREE.MeshStandardMaterial({map:tx, color:i===1?0x9a958c:0x8a7a68, roughness:.85}); });
+  const ambWinMat=new THREE.MeshStandardMaterial({map:TEXC.glass, color:0xffffff, roughness:.3, emissive:0x000000, emissiveIntensity:1});
   T3.ambWinMat=ambWinMat;
   const _unitBox=new THREE.BoxGeometry(1,1,1); _unitBox.translate(0,0.5,0);
   const _ambRnd=seededRand(seedFor(nb.id+"|amb"));
+  let _bankGrp=null, _bankDist=1e9, _bankDims=null;
   pk.amb.forEach(function(b,bi){
     const wdt=Math.max(0.55, b[2]/1000*pw.w), dep=Math.max(0.55, b[3]/1000*pw.h);
     const bg2=new THREE.Group();
     const bh=clamp(Math.min(wdt,dep)*(0.5+_ambRnd()*0.35),0.85,2.7)*(_ambRnd()<0.22?1.55:1);
     const body=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
-    body.scale.set(wdt,bh,dep); body.castShadow=false; body.receiveShadow=true; bg2.add(body);
+    body.scale.set(wdt,bh,dep); body.castShadow=true; body.receiveShadow=true; bg2.add(body);
     if(_ambForm.roof==="parapet"||_ambRnd()<0.3){
       const slab=new THREE.Mesh(_unitBox, ambRoofMats[bi%ambRoofMats.length]);
       slab.scale.set(wdt*1.04,0.14,dep*1.04); slab.position.y=bh; bg2.add(slab);
@@ -2617,22 +2883,45 @@ function buildPocketLayer(){
       const rf=new THREE.Mesh(roofGeometry(1,1,1), ambRoofMats[bi%ambRoofMats.length]);
       rf.scale.set(wdt*1.06, clamp(bh*0.42,0.4,1.1), dep*1.02); rf.position.y=bh; bg2.add(rf);
     }
-    for(let wi=0;wi<2;wi++){
+    /* East Nashville Five Points storefronts: wide glazed fronts on a
+       share of the ambient stock, per the real strip */
+    const storefront=(nb.id==="east-nashville"&&bi%3===0);
+    if(storefront){
+      const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.66,bh*0.44), ambWinMat);
+      win.position.set(0, bh*0.42, dep/2+0.012); bg2.add(win);
+      const awn=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.7,0.42), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.85, side:THREE.DoubleSide}));
+      awn.position.set(0, bh*0.72, dep/2+0.22); awn.rotation.x=-0.5; bg2.add(awn);
+    } else for(let wi=0;wi<2;wi++){
       const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.22,bh*0.3), ambWinMat);
       win.position.set((wi===0?-1:1)*wdt*0.24, bh*0.55, dep/2+0.012); bg2.add(win);
     }
     bg2.position.set((b[0]/1000-0.5)*pw.w, 0.02, (0.5-b[1]/1000)*pw.h);
     bg2.rotation.y=(b[4]||0)*Math.PI/180;
     grp.add(bg2);
+    if(nb.id==="hyde-park"){ const dd=Math.hypot(bg2.position.x,bg2.position.z); if(dd<_bankDist){ _bankDist=dd; _bankGrp=bg2; _bankDims={w:wdt,d:dep,h:bh,body:body}; } }
   });
+  /* Hyde Park Square's stone bank front: the ambient block nearest the
+     square gets the limestone ashlar face, a striped awning run and a
+     stone step — the pocket's signature commercial front */
+  if(_bankGrp&&_bankDims){
+    _bankDims.body.material=new THREE.MeshStandardMaterial({map:TEXC.stone, color:0xffffff, roughness:.85});
+    const awn2=new THREE.Mesh(new THREE.PlaneGeometry(_bankDims.w*0.8,0.5), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.85, side:THREE.DoubleSide}));
+    awn2.position.set(0,_bankDims.h*0.66,_bankDims.d/2+0.26); awn2.rotation.x=-0.5; _bankGrp.add(awn2);
+    const step2=new THREE.Mesh(new THREE.BoxGeometry(_bankDims.w*0.5,0.12,_bankDims.d*0.22), new THREE.MeshStandardMaterial({map:TEXC.stone, roughness:.9}));
+    step2.position.set(0,0.06,_bankDims.d/2+0.2); _bankGrp.add(step2);
+  }
   T3.trees=[];
   const want=nb.trees||7;
-  pk.trees.forEach(function(tp,i){ const tr=makeTree((tp[0]/1000-0.5)*pw.w,(0.5-tp[1]/1000)*pw.h,0.9+(i%3)*0.18); tr.visible=i<Math.max(want,6); grp.add(tr); T3.trees.push(tr); });
-  /* seeded street/yard trees along the real roads, up to the per-map cap */
+  /* species by region: Winter Park mixes palms with live oaks, northern
+     pockets mix oak and maple, the rest read as oaks */
+  const kindFor=function(i){ if(nb.id==="winter-park") return i%3===0?"palm":"oak"; const r=seededRand(seedFor(nb.id+"|treekind|"+i))(); return r<0.38?"maple":"oak"; };
+  const regFol=function(tr){ if(tr.userData.folMats) tr.userData.folMats.forEach(function(f){ T3.foliage.push(f); }); };
+  pk.trees.forEach(function(tp,i){ const tr=makeTree((tp[0]/1000-0.5)*pw.w,(0.5-tp[1]/1000)*pw.h,0.9+(i%3)*0.18,kindFor(i),i); tr.visible=i<Math.max(want,6); grp.add(tr); T3.trees.push(tr); regFol(tr); });
+  /* seeded street/yard trees along the real roads, up to the per-map cap —
+     they cast real shadows now, like the pocket trees */
   roadSamples(nb, 14, "|trees", 70).forEach(function(smp,i){
-    const tr=makeTree(smp.x + smp.nx*2.6, smp.z - smp.ny*2.6, 0.8+(i%3)*0.16);
-    tr.traverse(function(o){ o.castShadow=false; });
-    grp.add(tr); T3.trees.push(tr);
+    const tr=makeTree(smp.x + smp.nx*2.6, smp.z - smp.ny*2.6, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
+    grp.add(tr); T3.trees.push(tr); regFol(tr);
   });
   if(T3.dressingCounts) T3.dressingCounts.trees=T3.trees.length;
   T3.lights3d=[];
@@ -2647,7 +2936,75 @@ function buildPocketLayer(){
     });
   }
   if(T3.dressingCounts) T3.dressingCounts.lamps=T3.lights3d.length;
+  /* SIGNATURE ELEMENTS (audit item 5) */
+  if(nb.id==="englewood"){ try{ buildElevatedL(grp, nb, pw); }catch(e){} }
+  if(nb.id==="tower-grove-south"){ try{ buildParkFence(grp, nb, pw); }catch(e){} }
   if(typeof buildLife==="function"){ try{ buildLife(grp, nb); }catch(e){} }
+}
+/* Englewood's elevated 'L' at 63rd & Halsted: the pocket ships no rail
+   geometry, so the structure follows the real road polyline passing
+   nearest the signature intersection — rusted steel bents, twin
+   longitudinal beams and cross ties at height, casting the striped
+   shadows the real structure throws across 63rd. */
+function buildElevatedL(grp, nb, pw){
+  const pk=pocketOf(nb); if(!pk||!pk.roads) return;
+  let best=null, bd=1e18;
+  pk.roads.forEach(function(r){ const a=r[1]; for(let i=0;i+1<a.length;i+=2){ const d=Math.hypot(a[i]-508,a[i+1]-455); if(d<bd){ bd=d; best=r; } } });
+  let pts=[];
+  if(best){ const a=best[1]; for(let i=0;i+1<a.length;i+=2) pts.push([(a[i]/1000-0.5)*pw.w,(0.5-a[i+1]/1000)*pw.h]); }
+  if(pts.length<2) pts=[[-pw.w/2,2],[pw.w/2,2]];
+  const steel=new THREE.MeshStandardMaterial({color:0x74513a, roughness:.6, metalness:.5});
+  const steelD=new THREE.MeshStandardMaterial({color:0x503a2a, roughness:.72, metalness:.45});
+  const H=3.15, lg=new THREE.Group(); grp.add(lg);
+  let acc=0;
+  for(let i=0;i+1<pts.length;i++){
+    const x1=pts[i][0], z1=pts[i][1], x2=pts[i+1][0], z2=pts[i+1][1];
+    const dx=x2-x1, dz=z2-z1, len=Math.hypot(dx,dz); if(len<0.4) continue;
+    const ang=Math.atan2(dx,dz), nx=-dz/len, nz=dx/len, mx=(x1+x2)/2, mz=(z1+z2)/2;
+    [-0.55,0.55].forEach(function(o){
+      const beam=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.5,len), steel);
+      beam.position.set(mx+nx*o,H,mz+nz*o); beam.rotation.y=ang; beam.castShadow=true; lg.add(beam);
+    });
+    const nTies=Math.max(1,Math.floor(len/0.9));
+    for(let t2=0;t2<nTies;t2++){ const f=(t2+0.5)/nTies;
+      const tie=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.07,0.22), steelD);
+      tie.position.set(x1+dx*f,H+0.29,z1+dz*f); tie.rotation.y=ang; lg.add(tie); }
+    /* bents every ~3.4 world units along the run */
+    let d0=3.4-acc;
+    while(d0<len){ const f=d0/len, bx=x1+dx*f, bz=z1+dz*f;
+      [-0.55,0.55].forEach(function(o){ const col=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.12,H,6), steelD); col.position.set(bx+nx*o,H/2,bz+nz*o); col.castShadow=true; lg.add(col); });
+      const cross=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.22,0.22), steel); cross.position.set(bx,H-0.18,bz); cross.rotation.y=ang; lg.add(cross);
+      d0+=3.4;
+    }
+    acc=(acc+len)%3.4;
+  }
+  T3.hasEl=true;
+}
+/* Tower Grove Park edge: a low limestone wall with an iron fence run
+   along the largest park polygon's boundary — the park's signature edge
+   on Arsenal / S Grand. */
+function buildParkFence(grp, nb, pw){
+  const pk=pocketOf(nb); if(!pk||!pk.grn||!pk.grn.length) return;
+  let poly=null, best=-1;
+  pk.grn.forEach(function(p){ if(p.length>best){ best=p.length; poly=p; } });
+  if(!poly||poly.length<6) return;
+  const stone=new THREE.MeshStandardMaterial({map:TEXC.stone, roughness:.9});
+  const iron=new THREE.MeshStandardMaterial({color:0x23272c, roughness:.5, metalness:.6});
+  const fg=new THREE.Group(); grp.add(fg);
+  const pts=[]; for(let i=0;i+1<poly.length;i+=2) pts.push([(poly[i]/1000-0.5)*pw.w,(0.5-poly[i+1]/1000)*pw.h]);
+  for(let i=0;i<pts.length;i++){
+    const a=pts[i], b=pts[(i+1)%pts.length];
+    const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz); if(len<1.1) continue;
+    const ang=Math.atan2(dx,dz), mx=(a[0]+b[0])/2, mz=(a[1]+b[1])/2;
+    const wall=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.52,len), stone);
+    wall.position.set(mx,0.36,mz); wall.rotation.y=ang; wall.castShadow=true; wall.receiveShadow=true; fg.add(wall);
+    const rail=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.05,len), iron);
+    rail.position.set(mx,1.06,mz); rail.rotation.y=ang; fg.add(rail);
+    const nB=Math.min(26,Math.floor(len/0.7));
+    for(let k=0;k<=nB;k++){ const f=nB?k/nB:0.5;
+      const bar=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.55,0.035), iron);
+      bar.position.set(a[0]+dx*f,0.82,a[1]+dz*f); fg.add(bar); }
+  }
 }
 const ARCH_STYLES={
   brick:{weathered:0xc99a7d, clean:0xe6bda0, roof:0x6b3f33},
@@ -2711,10 +3068,16 @@ function createHouseGroup(p,idx){
   });
   grp.userData.formFit=_fit;
   const hp=new THREE.Group(); grp.add(hp);
-  const bodyMat=new THREE.MeshStandardMaterial({color:regionalForm(_nb).wall||_arch.weathered, roughness:.85});
-  const roofMat=new THREE.MeshStandardMaterial({color:regionalForm(_nb).roofCol||_arch.roof, roughness:.8});
+  buildTextures();
+  const _wear=wearLevelFor(p,_nb);
+  const _wall=wallTexFor(_nb,idx,_wear>0.55);
+  const _slateRoof=!!(_nb&&(_nb.id==="hyde-park"||(_nb.id==="clayton"&&idx%3===0)));
+  const bodyMat=new THREE.MeshStandardMaterial({map:_wall.map, color:0xffffff, roughness:.88});
+  const roofMat=new THREE.MeshStandardMaterial({map:_form.roof==="tilehip"?TEXC.tile:_form.roof==="parapet"?TEXC.flat:_slateRoof?TEXC.slate:TEXC.shingle, roughness:.92});
   const trimMat=new THREE.MeshStandardMaterial({color:0xffffff, roughness:.6});
-  const found=new THREE.Mesh(new THREE.BoxGeometry(M.fw,0.26,M.fd), new THREE.MeshStandardMaterial({color:0x8a7f70,roughness:.95}));
+  const _tint=new THREE.Color([0xffffff,0xf6ead0,0xece7db,0xe2e6da][Math.floor(seededRand(seedFor(p.id+"|"+p.addr+"|tint"))()*4)]);
+  const _litFrac=seededRand(seedFor(p.id+"|lit"))();
+  const found=new THREE.Mesh(new THREE.BoxGeometry(M.fw,0.26,M.fd), new THREE.MeshStandardMaterial({map:TEXC.stone,color:0xcfc9b8,roughness:.95}));
   found.position.y=0.13; found.castShadow=true; found.receiveShadow=true; found.userData.propId=p.id; hp.add(found);
   const body=new THREE.Mesh(new THREE.BoxGeometry(M.bw,M.bh,M.bd), bodyMat); body.position.y=0.26+M.bh/2; body.castShadow=true; body.receiveShadow=true; body.userData.propId=p.id; hp.add(body);
   const roofBaseY=0.26+M.bh;
@@ -2739,19 +3102,52 @@ function createHouseGroup(p,idx){
     gable=new THREE.Mesh(roofGeometry(2.2,1.7,1.25), roofMat); gable.position.set(1.55,roofBaseY,1.15); gable.castShadow=true; gable.userData.propId=p.id; hp.add(gable);
     const chim2=new THREE.Mesh(new THREE.BoxGeometry(0.55,1.0,0.55), new THREE.MeshStandardMaterial({color:0x9a6a58,roughness:.9})); chim2.position.set(-1.9,roofBaseY+M.rh-0.15,-1.0); chim2.castShadow=true; hp.add(chim2);
   }
-  const door=new THREE.Mesh(new THREE.PlaneGeometry(M.doorW,M.doorH), new THREE.MeshStandardMaterial({color:0x4a3524,roughness:.8}));
-  door.position.set(M.doorX,0.26+M.doorH/2,M.bd/2+0.01); hp.add(door);
-  const winMat=new THREE.MeshStandardMaterial({color:0x2c4256, roughness:.25, metalness:.15, emissive:0x000000, emissiveIntensity:1});
+  const doorCols=[0x5e2f26,0x2e4634,0x27354e,0x232326,0x74513a];
+  const doorFrame=new THREE.Mesh(new THREE.PlaneGeometry(M.doorW+0.2,M.doorH+0.16), trimMat);
+  doorFrame.position.set(M.doorX,0.26+M.doorH/2,M.bd/2+0.008); hp.add(doorFrame);
+  const door=new THREE.Mesh(new THREE.PlaneGeometry(M.doorW,M.doorH), new THREE.MeshStandardMaterial({color:doorCols[Math.floor(seededRand(seedFor(p.id+"|door"))()*doorCols.length)],roughness:.7}));
+  door.position.set(M.doorX,0.26+M.doorH/2,M.bd/2+0.016); hp.add(door);
+  const dstep=new THREE.Mesh(new THREE.BoxGeometry(M.doorW+0.34,0.09,0.44), new THREE.MeshStandardMaterial({map:TEXC.concrete,roughness:.95}));
+  dstep.position.set(M.doorX,0.05,M.bd/2+0.26); hp.add(dstep);
+  /* glass + trim (audit item 7): every window is a white trim frame with a
+     mullioned reflective-glass pane in front of it; worn D/C stock boards
+     some of them over with plywood — boards live in their own group so a
+     rehab (sync3D, quality tier >= 2) takes them down */
+  const winMat=new THREE.MeshStandardMaterial({map:TEXC.glass, color:0xffffff, roughness:.22, metalness:.2, emissive:0x000000, emissiveIntensity:1});
   const windows=[];
-  M.frontWins.forEach(function(wp){ const w=new THREE.Mesh(new THREE.PlaneGeometry(0.68,0.72), winMat); w.position.set(wp[0],wp[1],M.bd/2+0.01); hp.add(w); windows.push(w); });
-  for(let si=0;si<M.sideWins;si++){ const sw=new THREE.Mesh(new THREE.PlaneGeometry(0.68,0.72), winMat); sw.rotation.y=Math.PI/2; sw.position.set(M.bw/2+0.01, si===0?1.05:2.1, si===0?0.5:-0.7); hp.add(sw); windows.push(sw); }
+  const boards=new THREE.Group(); boards.visible=false; hp.add(boards);
+  let boardBudget=(_wear>0.55)?(seededRand(seedFor(p.id+"|boards"))()<0.75?2:1):0;
+  const boardMat=new THREE.MeshStandardMaterial({map:TEXC.plywood, roughness:.95});
+  const boardBarMat=new THREE.MeshStandardMaterial({color:0x8a6b48, roughness:.95});
+  function addWin(x,y,z,rotY,front){
+    const tw=new THREE.Mesh(new THREE.PlaneGeometry(0.86,0.9), trimMat);
+    tw.position.set(x,y,z); if(rotY) tw.rotation.y=rotY; hp.add(tw); windows.push(tw);
+    const off=0.012, w=new THREE.Mesh(new THREE.PlaneGeometry(0.68,0.72), winMat);
+    w.position.set(x+Math.sin(rotY||0)*off, y, z+Math.cos(rotY||0)*off); if(rotY) w.rotation.y=rotY; hp.add(w); windows.push(w);
+    if(front&&boardBudget>0){ boardBudget--;
+      const bp=new THREE.Mesh(new THREE.PlaneGeometry(0.8,0.84), boardMat); bp.position.set(x,y,z+0.03); boards.add(bp);
+      const bar=new THREE.Mesh(new THREE.BoxGeometry(0.88,0.09,0.03), boardBarMat); bar.position.set(x,y,z+0.05); bar.rotation.z=0.5; boards.add(bar);
+    }
+  }
+  M.frontWins.forEach(function(wp){ addWin(wp[0],wp[1],M.bd/2+0.01,0,true); });
+  for(let si=0;si<M.sideWins;si++){ addWin(M.bw/2+0.01, si===0?1.05:2.1, si===0?0.5:-0.7, Math.PI/2, false); }
   /* chimney */
-  const chim=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.95,0.5), new THREE.MeshStandardMaterial({color:0x9a6a58,roughness:.9})); chim.position.set(M.chimX,roofBaseY+M.rh-0.12,-0.8); chim.castShadow=true; hp.add(chim);
+  const chim=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.95,0.5), new THREE.MeshStandardMaterial({map:TEXC.brickSTL,roughness:.9})); chim.position.set(M.chimX,roofBaseY+M.rh-0.12,-0.8); chim.castShadow=true; hp.add(chim);
   /* porch (baseline on colonial + estate; upgrade detail on starter) */
   const porch=new THREE.Group();
-  const pSlab=new THREE.Mesh(new THREE.BoxGeometry(M.porchW,0.14,1.05), new THREE.MeshStandardMaterial({color:0xb9ac97,roughness:.95})); pSlab.position.set(0,0.2,M.bd/2+0.5); pSlab.castShadow=true; pSlab.receiveShadow=true; porch.add(pSlab);
+  const pSlab=new THREE.Mesh(new THREE.BoxGeometry(M.porchW,0.14,1.05), new THREE.MeshStandardMaterial({map:TEXC.concrete,color:0xd8dcd2,roughness:.95})); pSlab.position.set(0,0.2,M.bd/2+0.5); pSlab.castShadow=true; pSlab.receiveShadow=true; porch.add(pSlab);
   [-M.porchW/2+0.18, M.porchW/2-0.18].forEach(function(cx){ const col=new THREE.Mesh(new THREE.BoxGeometry(0.13,M.porchColH,0.13), trimMat); col.position.set(cx,0.27+M.porchColH/2,M.bd/2+0.92); col.castShadow=true; porch.add(col); });
-  const pRoof=new THREE.Mesh(new THREE.BoxGeometry(M.porchW+0.25,0.09,1.2), new THREE.MeshStandardMaterial({color:0x5a6b7a,roughness:.8})); pRoof.position.set(0,M.porchRoofY,M.bd/2+0.5); pRoof.castShadow=true; porch.add(pRoof);
+  /* porch rails between the columns — wood rail + balusters on deep/full porches */
+  if(M.porchForm==="deep"||M.porchForm==="full"){
+    const railMat=new THREE.MeshStandardMaterial({map:TEXC.siding,color:0x9a8a74,roughness:.9});
+    [-1,1].forEach(function(sd){ const segW=M.porchW/2-M.doorW/2-0.34; if(segW<0.3) return;
+      const cx=sd*(M.doorW/2+0.17+segW/2)+(M.doorX*0);
+      const rail=new THREE.Mesh(new THREE.BoxGeometry(segW,0.06,0.05), railMat); rail.position.set(cx,0.78,M.bd/2+0.92); porch.add(rail);
+      const nB=Math.max(2,Math.floor(segW/0.22));
+      for(let bi=0;bi<=nB;bi++){ const bal=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.5,0.035), railMat); bal.position.set(cx-segW/2+bi*(segW/nB),0.5,M.bd/2+0.92); porch.add(bal); }
+    });
+  }
+  const pRoof=new THREE.Mesh(new THREE.BoxGeometry(M.porchW+0.25,0.09,1.2), new THREE.MeshStandardMaterial({map:TEXC.shingle,color:0x9a8d7c,roughness:.85})); pRoof.position.set(0,M.porchRoofY,M.bd/2+0.5); pRoof.castShadow=true; porch.add(pRoof);
   hp.add(porch);
   /* dormers (baseline on estate; top-tier upgrade on starter + colonial) */
   const dormers=new THREE.Group();
@@ -2807,7 +3203,8 @@ function createHouseGroup(p,idx){
     const flag=new THREE.Mesh(new THREE.ExtrudeGeometry(flagShape,{depth:0.02,bevelEnabled:false}), flagMat); flag.position.set(fp[0],0.82,fp[1]); dirt.add(flag);
   });
   dirt.visible=false; grp.add(dirt);
-  grp.userData={propId:p.id, model:model, porchForm:M.porchForm, roofForm:M.roofForm, modelCfg:Object.assign({},M,{weathered:_arch.weathered, clean:_arch.clean}), archWeathered:_arch.weathered, archClean:_arch.clean, houseParts:hp, bodyMat:bodyMat, roofMat:roofMat, winMat:winMat, marker:marker, markerY:M.markerY, ringBase:M.ringBase, ring:ring, ring2:ring2, scaffold:scaffold, sign:sign, signSprite:signSprite, signBoard:sboard, stars:stars, dirt:dirt, dirtMesh:dirtMesh, porch:porch, dormers:dormers, trim:trim, body:body, roof:roof, gable:gable, found:found, targetLift:0, idx:idx};
+  grp.userData={propId:p.id, model:model, porchForm:M.porchForm, roofForm:M.roofForm, modelCfg:Object.assign({},M,{weathered:_arch.weathered, clean:_arch.clean}), archWeathered:_arch.weathered, archClean:_arch.clean, houseParts:hp, bodyMat:bodyMat, roofMat:roofMat, winMat:winMat, marker:marker, markerY:M.markerY, ringBase:M.ringBase, ring:ring, ring2:ring2, scaffold:scaffold, sign:sign, signSprite:signSprite, signBoard:sboard, stars:stars, dirt:dirt, dirtMesh:dirtMesh, porch:porch, dormers:dormers, trim:trim, body:body, roof:roof, gable:gable, found:found, targetLift:0, idx:idx,
+    boards:boards, wear:_wear, coloredWall:_wall.colored, cleanMap:_wall.cleanMap, wornApplied:(_wear>0.55), slateRoof:_slateRoof, tintVar:_tint, litFrac:_litFrac};
   return grp;
 }
 function sync3D(){
@@ -2843,11 +3240,23 @@ function sync3D(){
     else{
       u.houseParts.visible=true; u.dirt.visible=false;
       u.marker.visible=(S.showMarkers!==false);
-      u.roofMat.color.set(isDead?"#767f88":hex);
-      if(isDead) u.bodyMat.color.set("#9aa3ab");
-      else if(qt>=2) u.bodyMat.color.set(u.modelCfg.clean); /* rehabbed: clean, bright finish */
-      else if(isClosed) u.bodyMat.color.set("#dfe8dc");
-      else u.bodyMat.color.set(u.modelCfg.weathered);
+      /* roof: the material tone leads (weathered shingle brown-grey, slate
+         blue-grey, terracotta tile, dark flat gravel) and the stage band
+         tints over it — the marker pin carries the stage at full strength,
+         so the roof can finally read as a roof */
+      const _band=new THREE.Color(isDead?"#767f88":hex);
+      const _nat=new THREE.Color(u.roofForm==="tilehip"?0xa86044:u.roofForm==="parapet"?0x4c4741:u.slateRoof?0x5d6a76:0x6e5a49);
+      u.roofMat.color.copy(_nat.lerp(_band, isDead?0.2:0.36));
+      /* wear state: a rehab (quality tier >= 2) strips the worn texture
+         variant for the clean one and takes the boards down — the
+         exterior visibly improves, per the audit */
+      if(u.wornApplied&&qt>=2){ u.bodyMat.map=u.cleanMap; u.bodyMat.needsUpdate=true; u.wornApplied=false; }
+      if(isDead) u.bodyMat.color.set("#8b9299");
+      else if(qt>=2) u.bodyMat.color.set(u.coloredWall?"#ffffff":u.modelCfg.clean); /* rehabbed: clean, bright finish */
+      else if(isClosed) u.bodyMat.color.set(u.coloredWall?"#e9ede8":"#dfe8dc");
+      else u.bodyMat.color.set(u.coloredWall?"#d8d0c2":u.modelCfg.weathered);
+      if(u.tintVar&&!u.coloredWall&&!isDead) u.bodyMat.color.multiply(u.tintVar);
+      if(u.boards) u.boards.visible=(u.wear>0.55&&qt<2&&!isClosed);
       u.scaffold.visible=(p.stage==="rehab"||p.stage==="rehab-ready");
       /* house ladder upgrades: porch steps a starter up at mid tier, dormers land at top tier, shutters with any rehab */
       u.porch.visible=(u.porchForm!=="stoop"&&u.porchForm!=="none")&&(u.model!=="starter"||qt>=3||u.porchForm==="deep"||u.porchForm==="full");
@@ -2861,7 +3270,7 @@ function sync3D(){
       if(listed && u._signPrice!==p.listPrice){ u._signPrice=p.listPrice; const oldT=u.signSprite.material.map; u.signSprite.material.map=forSaleTexture(p.listPrice); u.signSprite.material.needsUpdate=true; if(oldT) oldT.dispose(); }
       const rented=p.stage==="rented";
       u._rentGlow=rented;
-      if(dayPhase()==="day"||dayPhase()==="golden"){ u.winMat.color.set(rented?"#ffd98a":"#2c4256"); }
+      if(dayPhase()==="day"||dayPhase()==="golden"){ u.winMat.color.set(rented?"#ffd98a":"#ffffff"); }
       const icon=stageIcon(p);
       if(u._icon!==icon||u._hex!==hex){ u._icon=icon; u._hex=hex; const old=u.marker.material.map; u.marker.material.map=markerTexture(icon,hex); u.marker.material.needsUpdate=true; if(old) old.dispose(); }
     }
@@ -2889,11 +3298,18 @@ function applyDayNight(){
   if(!T3||!T3.scene) return;
   const ph=dayPhase(); T3.phase=ph;
   const dark=isDarkMode();
+  /* LIGHTING GRADE (corrected Dec 31 against Street View references):
+     DAY is real directional daylight now — deep sky, warm high sun, strong
+     contrast, long real cast shadows (the flat shadowless wash is gone).
+     GOLDEN drops the sun low and amber for long shadows. DUSK/NIGHT go
+     properly dark: streets lit by lamp pools in the neighborhood's own
+     fixture colour (T3.lampHex — sodium orange on C/D and older grids,
+     LED white in A), windows lit warm house by house. */
   const conf={
-    day:{bg:0xc7e2f2, fog:[60,190], hemi:0.95, sun:1.25, sunC:0xfff1d6, sunP:[18,26,14], exp:1.12, win:0x000000, winI:0, lamp:0.25, disc:0, amb:0.12},
-    golden:{bg:0xf2cf9e, fog:[52,160], hemi:0.8, sun:1.3, sunC:0xffbe78, sunP:[26,11,8], exp:1.16, win:0x000000, winI:0, lamp:0.5, disc:0.05, amb:0.12},
-    dusk:{bg:0x7d86b8, fog:[46,140], hemi:0.62, sun:0.75, sunC:0xff9a5c, sunP:[24,5,-6], exp:1.05, win:0xffb84d, winI:0.7, lamp:1.1, disc:0.22, amb:0.14},
-    night:{bg:0x1d2a4a, fog:[40,125], hemi:0.42, sun:0.32, sunC:0x9db8ff, sunP:[-14,20,10], exp:0.98, win:0xffc36b, winI:1.25, lamp:1.6, disc:0.34, amb:0.16}
+    day:{bg:0x8ec2ec, fog:[70,215], hemi:0.8, sun:1.5, sunC:0xfff3da, sunP:[20,30,10], exp:1.14, win:0x000000, winI:0, lamp:0.25, disc:0, amb:0.1},
+    golden:{bg:0xe9b57e, fog:[58,180], hemi:0.6, sun:1.38, sunC:0xffa64d, sunP:[30,7,6], exp:1.15, win:0xffb84d, winI:0.25, lamp:0.6, disc:0.07, amb:0.1},
+    dusk:{bg:0x59618c, fog:[48,150], hemi:0.44, sun:0.5, sunC:0xff8a4d, sunP:[27,3,-8], exp:1.04, win:0xffb84d, winI:0.8, lamp:1.2, disc:0.24, amb:0.12},
+    night:{bg:0x0f1830, fog:[42,135], hemi:0.28, sun:0.22, sunC:0xa8c2ff, sunP:[-16,24,8], exp:0.96, win:0xffc36b, winI:1.3, lamp:1.7, disc:0.36, amb:0.14}
   }[ph];
   if(dark&&ph==="day"){ /* system-dark keeps its own grade at day phase */ }
   T3.scene.background=new THREE.Color(conf.bg);
@@ -2901,9 +3317,25 @@ function applyDayNight(){
   T3.hemi.intensity=conf.hemi; T3.sun.intensity=conf.sun; T3.sun.color.set(conf.sunC);
   T3.sun.position.set(conf.sunP[0],conf.sunP[1],conf.sunP[2]);
   try{ T3.renderer.toneMappingExposure=conf.exp; }catch(e){}
-  if(T3.lights3d) T3.lights3d.forEach(function(l){ if(l.userData.bulbMat){ l.userData.bulbMat.emissive.set(ph==="day"||ph==="golden"?0x554411:0xffc36b); l.userData.bulbMat.emissiveIntensity=conf.lamp; } if(l.userData.discMat) l.userData.discMat.opacity=conf.disc; });
-  if(T3.ambWinMat){ T3.ambWinMat.emissive.set(conf.win); T3.ambWinMat.emissiveIntensity=conf.winI; }
-  if(T3.houseGroups) T3.houseGroups.forEach(function(g){ const u=g.userData; if(u&&u.winMat){ const rented=false; u.winMat.emissive.set(conf.win); u.winMat.emissiveIntensity=Math.max(conf.winI, u._rentGlow?1.15:0); if(ph==="day"||ph==="golden") u.winMat.color.set(0x2c4256); } });
+  const lampHex=T3.lampHex||0xffc36b;
+  if(T3.lights3d) T3.lights3d.forEach(function(l){ if(l.userData.bulbMat){ l.userData.bulbMat.emissive.set(ph==="day"||ph==="golden"?0x554411:lampHex); l.userData.bulbMat.emissiveIntensity=conf.lamp; } if(l.userData.discMat){ l.userData.discMat.color.set(lampHex); l.userData.discMat.opacity=conf.disc; } });
+  if(T3.ambWinMat){ T3.ambWinMat.emissive.set(conf.win); T3.ambWinMat.emissiveIntensity=conf.winI*0.8; }
+  if(T3.houseGroups) T3.houseGroups.forEach(function(g){ const u=g.userData; if(u&&u.winMat){ u.winMat.emissive.set(conf.win); const lit=(u.litFrac==null?0.7:u.litFrac); u.winMat.emissiveIntensity=Math.max(conf.winI*(lit>0.4?1:0.08), u._rentGlow?1.15:0); if(ph==="day"||ph==="golden") u.winMat.color.set(0xffffff); } });
+  /* seasonal vegetation + lawn state, read off the one weather/season
+     system: northern winter goes dormant brown with bare-tan canopies,
+     fall warms the maples, Florida and the South stay green */
+  try{
+    if(typeof wxNow==="function"&&S&&S.mapObj&&typeof wxRegion==="function"){
+      const wn=wxNow(), reg=wxRegion(S.mapObj), dim=dark?0.55:1;
+      let folT=null, folMix=0, lawnC=null;
+      if(reg==="north"&&wn.season==="Winter"){ folT=new THREE.Color(0x8a7a5c); folMix=0.55; lawnC=new THREE.Color(0xb3a284); }
+      else if(reg==="north"&&wn.season==="Fall"){ folT=new THREE.Color(0xc07a35); folMix=0.34; lawnC=new THREE.Color(0xd8c491); }
+      if(T3.foliage) T3.foliage.forEach(function(f){ if(folT) f.mat.color.copy(f.base.clone().lerp(folT,folMix)); else f.mat.color.copy(f.base); });
+      const lc=lawnC?lawnC:new THREE.Color(0xffffff); if(dim<1) lc.multiplyScalar(dim);
+      if(T3.lotMat) T3.lotMat.color.copy(lc);
+      if(T3.staticMats&&T3.staticMats.ground) T3.staticMats.ground.color.copy(lc);
+    }
+  }catch(e){}
   if(T3.contextPlane) T3.contextPlane.material.color.set(ph==="night"?0x24382a:ph==="dusk"?0x4a6b46:0x6f9a58);
   const badge=document.querySelector(".floor3d-badge3d"); if(badge) badge.textContent="3D Floor · "+({day:"Day",golden:"Golden hour",dusk:"Dusk",night:"Night"})[ph];
 }
@@ -2987,7 +3419,10 @@ function init3D(){
   const camera=new THREE.PerspectiveCamera(44,1,0.1,420);
   const hemi=new THREE.HemisphereLight(0xd8ecff,0x7a9a6a,0.95); scene.add(hemi);
   const sun=new THREE.DirectionalLight(0xfff1d6,1.18); sun.position.set(18,26,14); sun.castShadow=true;
-  sun.shadow.mapSize.set(1024,1024); sun.shadow.camera.left=-26; sun.shadow.camera.right=26; sun.shadow.camera.top=26; sun.shadow.camera.bottom=-26; sun.shadow.camera.far=80; sun.shadow.bias=-0.0004;
+  /* one real sun for the whole pocket: 2048 shadow map over a ±42 frustum
+     so every building and tree throws its true shadow at every phase;
+     the phase grades in applyDayNight move this same light */
+  sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-42; sun.shadow.camera.right=42; sun.shadow.camera.top=42; sun.shadow.camera.bottom=-42; sun.shadow.camera.far=140; sun.shadow.bias=-0.0006; try{ sun.shadow.normalBias=0.03; }catch(e){}
   scene.add(sun); scene.add(new THREE.AmbientLight(0xffffff,0.12));
   T3={renderer:renderer,scene:scene,camera:camera,hemi:hemi,sun:sun,houseGroups:[],pickables:[],idsKey:null,staticMats:null,lights3d:[],
       theta:0,phi:0.92,radius:27,targetTheta:0,targetPhi:0.92,targetRadius:27,targetPos:new THREE.Vector3(0,0,2.8),camPos:new THREE.Vector3(0,0,2.8),clock:0};
