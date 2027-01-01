@@ -9546,10 +9546,11 @@ function phSyncBadges(){
   });
   P.badges.sms=sms; P.badges.dm=dm;
   /* a callback that rang out unanswered is still unviewed content:
-     P.missedCb keeps the calls badge lit until the player opens the
-     Calls app (repro pass item 4 — the ring expiring used to clear
-     the badge, so a player who looked minutes later found no banner,
-     no badge, nothing) */
+     P.missedCb keeps the calls badge lit until the player views it —
+     opening the Calls app, or viewing Phone home where the
+     missed-callback banner shows (repro pass item 4 — the ring
+     expiring used to clear the badge, so a player who looked minutes
+     later found no banner, no badge, nothing) */
   if(P.incoming||P.missedCb) P.badges.calls=1; else P.badges.calls=0;
 }
 var _ntPhBadgeTotal=phBadgeTotal;
@@ -9592,13 +9593,26 @@ phEntryCard=function(e){
   }
   var P=phEnsure();
   if(P&&e.propId){
-    /* "Last call" belongs to THIS row's person: match the person key
-       the call was logged under. Name-only matching (the old line) is
-       what made two different Doyle properties share one Last call —
-       same seller name, different people. Legacy entries without a
-       key still match by name. */
-    var miss=P.log.filter(function(l){ return l.type&&e.key&&l.key&&l.key===e.key; })[0]
-      || P.log.filter(function(l){ return l.type&&!l.key&&l.name===e.name; })[0];
+    /* "Last call" belongs to THIS row only, and resolves STRICTLY by
+       the row's full person key — for seller rows that key carries the
+       property address ("seller:<name>:<addr>"), so two properties
+       that share one seller name (the two Doyle houses) never share a
+       Last call. There is NO name fallback anywhere in this read path:
+       a log entry whose key is missing, or whose key does not match
+       this row's key exactly, shows on NO row rather than on every row
+       the name touches. Callback entries carry the key of the specific
+       property row whose call they return — ntFireCallback stamps the
+       incoming call with the dialed person's full key, and the decline
+       and missed-callback writers log that same key — so a declined
+       Doyle callback lands on the one Doyle row it belongs to and
+       nowhere else. */
+    var miss=null;
+    if(e.key){
+      for(var li=0;li<P.log.length;li++){
+        var le=P.log[li];
+        if(le.type&&le.key&&le.key===e.key){ miss=le; break; }
+      }
+    }
     if(miss) h=h.replace("<div class='ph-chips'>", "<div class='ph-sub'>Last call: "+miss.outcome+" (Day "+miss.day+")</div><div class='ph-chips'>");
     if(P.incoming&&P.incoming.propId===e.propId)
       h=h.replace("<div class='ph-acts'>", "<div class='ph-sub' style='color:#ff9db0;font-weight:700'>📲 Calling you back right now — answer from the Phone home screen or Calls.</div><div class='ph-acts'>");
@@ -9622,8 +9636,17 @@ var _ntPhRender=phRender;
 phRender=function(){
   _ntPhRender();
   var P=phEnsure(); if(!P) return;
-  /* viewing the Calls app is what clears a missed callback's badge */
-  if(phUI.app==="calls"&&P.missedCb) P.missedCb=false;
+  /* viewing the Calls app clears a missed callback's badge — and so
+     does viewing Phone home, where the missed-callback banner below
+     shows the same content. The latch must never sit on a surface
+     with no visible way to clear it: a player who opened the phone,
+     saw the callback banner on Phone home and put the phone away
+     used to keep the top-level badge forever, because only Calls
+     cleared it, so it read as a stuck badge (re-audit #3). Clearing
+     here, before phSyncBadges, drops the Calls tile badge and the
+     top-level Phone badge in this same render. */
+  if(phUI.app==="calls"&&P.missedCb){ P.missedCb=false; P.missedCbInfo=null; }
+  if(phUI.app==="home"&&P.missedCb) P.missedCb=false;
   phSyncBadges();
   ntSyncTopBadge();
   var scr=document.getElementById("phoneScreen"); if(!scr) return;
@@ -9644,6 +9667,25 @@ phRender=function(){
       apps.parentNode.insertBefore(div, apps);
       document.getElementById("ntAns").onclick=ntAnswerIncoming;
       document.getElementById("ntDec").onclick=ntDeclineIncoming;
+    }
+  }
+  /* missed-callback banner on Phone home: the latched badge's content,
+     shown on the surface the player actually lands on. Viewing home
+     has already cleared the latch above; the banner itself stays
+     until tapped (or its Got it button), which removes it — so the
+     clearing path is visible right where the badge's content is. */
+  if(phUI.app==="home"&&P.missedCbInfo){
+    var mapps=scr.querySelector(".ph-apps");
+    if(mapps){
+      var mi=P.missedCbInfo;
+      var mdiv=document.createElement("div"); mdiv.className="ph-incoming"; mdiv.style.cursor="pointer";
+      mdiv.innerHTML="<b>📲 Missed callback — "+mi.name+"</b><div style='font-size:12.5px;opacity:.9'>"+(mi.role?mi.role+" · ":"")+mi.addr+" · they called back and you missed it — the call is in your Call log</div>"
+        +"<div style='display:flex;gap:6px;margin-top:8px'><button class='ph-btn' id='ntMissOk' style='background:rgba(255,255,255,.15)'>Got it</button></div>";
+      mapps.parentNode.insertBefore(mdiv, mapps);
+      var clearMiss=function(){ var P2=phEnsure(); if(P2){ P2.missedCb=false; P2.missedCbInfo=null; } phRender(); };
+      mdiv.onclick=clearMiss;
+      var mok=document.getElementById("ntMissOk");
+      if(mok) mok.onclick=function(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation(); clearMiss(); };
     }
   }
 };
@@ -9889,8 +9931,11 @@ setInterval(function(){
     if(P.incoming&&now-P.incoming.at>90000){
       ntLogCall({ day:S.day, name:P.incoming.name, key:P.incoming.personKey||"", addr:P.incoming.addr, type:"callback-missed", outcome:"They called back — you missed it" });
       /* the ring ends, but the miss stays badged until viewed — the
-         badge only clears when the player opens Calls (see the
-         phRender hook), never just because time passed */
+         badge clears when the player opens Calls, or views the
+         missed-callback banner on Phone home (see the phRender hook),
+         never just because time passed. Who called is kept in
+         missedCbInfo so Phone home can show that banner. */
+      P.missedCbInfo={ name:P.incoming.name, role:P.incoming.role||"", addr:P.incoming.addr, day:S.day };
       P.incoming=null; P.missedCb=true; didWork=true;
       phSyncBadges(); ntSyncTopBadge();
       if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
