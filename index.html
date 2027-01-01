@@ -2190,17 +2190,35 @@ function drawRoadDressing(g,nb,T,dark){
      zone, sub-interval by sub-interval, whatever its orientation.
      Arterials clear of the crossing keep their double yellow: the
      other wide E-W streets sit ~18 and ~11.5 world units from the
-     line, outside the disc. */
+     line, outside the disc.
+     HALSTED ARM (live finding, this pass): the disc still left the
+     crossing street's own pair reading as painted where Halsted runs
+     under and beside the station — the pair on the N–S street itself
+     is what the player sees against the platform, and a disc fitted
+     to the crossing centre does not own that street's arms. The
+     suppression now also runs as a CORRIDOR down the crossing street:
+     any predominantly N–S arterial segment inside Halsted's own
+     carriageway band (u 508 ± 2.6 world units — the pocket's only
+     N–S arterials are Halsted's two carriageways, at u≈500 and
+     u≈520, so no other street can be caught) loses its pair for the
+     full station influence zone, ±16 world units along the street
+     from the trestle line — well past the platform's far edge
+     (~3.5 units) and the trestle ends, on BOTH arms. Halsted's pair
+     returns only farther from the station, near the pocket's north
+     and south edges, where it belongs. */
   let lZone=null;
   if(lLineV>=0){
     const pwE=pocketWorld(nb)||{w:46,h:46}, vz=1000/pwE.h, ux=1000/pwE.w;
-    lZone={ tLo:lLineV-0.95*vz, tHi:lLineV+0.95*vz, cu:508, cv:lLineV, ru:10.5*ux, rv:10.5*vz };
+    lZone={ tLo:lLineV-0.95*vz, tHi:lLineV+0.95*vz, cu:508, cv:lLineV, ru:10.5*ux, rv:10.5*vz, hu:2.6*ux, hv:16*vz };
   }
-  function underL(u,v){
+  function underL(u,v,nsSeg){
     if(!lZone) return false;
     if(v>=lZone.tLo&&v<=lZone.tHi) return true; /* beneath the trestle, full width */
     const du=(u-lZone.cu)/lZone.ru, dv=(v-lZone.cv)/lZone.rv;
-    return du*du+dv*dv<=1; /* inside the generous crossing disc */
+    if(du*du+dv*dv<=1) return true; /* inside the generous crossing disc */
+    /* the Halsted corridor: the crossing street's own arms, under and
+       beside the station platform and trestle ends */
+    return !!nsSeg && Math.abs(u-lZone.cu)<=lZone.hu && Math.abs(v-lZone.cv)<=lZone.hv;
   }
   /* centre lines + lane dashes */
   segs.forEach(function(s){
@@ -2213,8 +2231,9 @@ function drawRoadDressing(g,nb,T,dark){
         /* clipped pair: walk the segment in pocket space, keep only
            the runs that are not under the structure or the station */
         const u1=(s.x1-T.x0)/T.pw*1000, v1=(1-(s.y1-T.y0)/T.ph)*1000, u2=(s.x2-T.x0)/T.pw*1000, v2=(1-(s.y2-T.y0)/T.ph)*1000;
+        const nsSeg=Math.abs(v2-v1)>Math.abs(u2-u1); /* the crossing street's own segments get the Halsted corridor, not just the disc */
         const n=Math.max(2,Math.ceil(s.len/3)), runs=[]; let run=null;
-        for(let i2=0;i2<=n;i2++){ const f=i2/n, sup=underL(u1+(u2-u1)*f, v1+(v2-v1)*f);
+        for(let i2=0;i2<=n;i2++){ const f=i2/n, sup=underL(u1+(u2-u1)*f, v1+(v2-v1)*f, nsSeg);
           if(!sup&&run===null) run=f;
           if((sup||i2===n)&&run!==null){ runs.push([Math.max(0,run-0.5/n), Math.min(1,f)]); run=null; } }
         [-0.10,0.10].forEach(function(o){
@@ -9424,23 +9443,41 @@ function clockTick(){
      only hold or advance */
   if(clockState._floor==null||clockState.disp>clockState._floor) clockState._floor=clockState.disp;
   if(clockState.disp<clockState._floor) clockState.disp=clockState._floor;
+  clockMaybeRollover();
   var ph=window.__clockPhase();
   if(ph!==clockState.lastPhase){ clockState.lastPhase=ph; if(typeof applyDayNight==="function") applyDayNight(); }
   clockRenderText();
 }
-setInterval(function(){ if(!clockState.paused){ clockState.idle=Math.min(959, clockState.idle+1); var F=(typeof finEnsure==="function")?finEnsure():null; if(F&&clockState.goal<F.gday*1440+480+clockState.idle) clockState.goal=F.gday*1440+480+clockState.idle; } clockTick();
-  /* DAY ROLLOVER (live finding): the idle tick caps at 959 minutes, so
-     the goal could never pass 11:59 PM of the current game day — at 3x
-     the display swept to 11:59 PM and halted there indefinitely, and
-     only the Advance 7 Days / Advance Month buttons ever moved the
-     date. When the ticking clock has actually ARRIVED at the end of
-     the day (idle exhausted and the display caught up to the day's
-     last minute), fire the same advanceDays(1) the buttons fire — the
-     full day-change processing — and let its sweep carry the display
-     through midnight to the next morning's 8:00 AM start. idle resets
-     to 0 inside advanceDays, so this fires once per day, never in a
-     burst; a paused clock and a finished campaign never roll over. */
-  if(!clockState.paused&&clockState.started&&typeof advanceDays==="function"&&!(typeof S!=="undefined"&&S&&S.finished)){ var F3=(typeof finEnsure==="function")?finEnsure():null; if(F3&&clockState.idle>=959&&clockState.disp>=F3.gday*1440+1439) advanceDays(1); } }, 1250);
+/* DAY ROLLOVER (live finding, second pass): the shipped trigger gated
+   on idle>=959 AND the display having caught up to the day's last
+   minute, checked from this 1.25s interval — in live play at 3x the
+   clock swept to 11:59 PM and halted there for minutes while the gate
+   never satisfied, and toggling speed did not help. The trigger is now
+   as simple as it can be: it reads ONLY the displayed clock. When the
+   display reaches 11:59 PM of the current game day, fire the same
+   advanceDays(1) the buttons fire — the full day-change processing —
+   ONCE per game day, latched on the absolute display day, with no
+   condition on idle, sweep or catch-up state. advanceDays re-anchors
+   the goal to the next morning's 8:00 AM, so the display sweeps
+   through midnight and resumes at the morning start hour. It is
+   driven from two places — the end of every clockTick (40ms) and this
+   interval (independently of clockTick completing) — so no single
+   starved path can hold the date hostage again. A paused clock and a
+   finished campaign never roll over. */
+function clockMaybeRollover(){
+  if(clockState.paused||!clockState.started) return;
+  if(typeof advanceDays!=="function") return;
+  if(typeof S!=="undefined"&&S&&S.finished) return;
+  var F=(typeof finEnsure==="function")?finEnsure():null; if(!F) return;
+  var dayIdx=Math.floor(clockState.disp/1440);
+  if(clockState._rolledDay!=null&&dayIdx<clockState._rolledDay) clockState._rolledDay=null; /* display went back to an earlier day: a restore or a new campaign re-arms the latch */
+  if(dayIdx!==F.gday) return; /* the display is still sweeping toward the current game day — it has not reached that day's end */
+  if(clockState.disp-dayIdx*1440<1439) return; /* the displayed clock has not reached 11:59 PM yet */
+  if(clockState._rolledDay===dayIdx) return; /* already fired for this game day */
+  clockState._rolledDay=dayIdx;
+  advanceDays(1);
+}
+setInterval(function(){ if(!clockState.paused){ clockState.idle=Math.min(959, clockState.idle+1); var F=(typeof finEnsure==="function")?finEnsure():null; if(F&&clockState.goal<F.gday*1440+480+clockState.idle) clockState.goal=F.gday*1440+480+clockState.idle; } try{ clockTick(); }catch(e){} clockMaybeRollover(); }, 1250);
 setInterval(clockTick, 40);
 var _wxAdvanceDays=advanceDays;
 advanceDays=function(n){
