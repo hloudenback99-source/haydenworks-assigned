@@ -1982,26 +1982,33 @@ function drawRoadDressing(g,nb,T,dark){
        crosses and left the real crossing painted. */
     pk.roads.forEach(function(r){ if(r[0]>=2.4){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){ if(Math.abs(a[i+3]-a[i+1])<=26&&Math.min(a[i],a[i+2])<=560&&Math.max(a[i],a[i+2])>=460) frL.push((a[i+1]+a[i+3])/2); } } });
     if(frL.length){ frL.sort(function(a,b){ return a-b; }); lLineV=frL[Math.floor(frL.length/2)]; } }
-  /* Englewood station band (repro pass item 7): the trestle's own
-     street was only half the defect — the CROSSING street (Halsted)
-     also paints its double yellow straight through the structure, and
-     under the station platform on its south side, where the flat pair
-     reads as rails under the steel. The suppression is therefore a
-     REGION, not a street: the trestle band (the structure's z-extent
-     around the line, ±0.95 world units) across the whole pocket width,
-     plus the station footprint (platform/canopy/stair, z from +0.8 to
-     +3.6 south of the line) around Halsted's u. Any arterial segment
-     gets its painted pair CLIPPED out of that region, sub-interval by
-     sub-interval, whatever its orientation. */
-  let lBand=null;
+  /* Englewood crossing zone (final pass): the previous suppression was
+     a precise footprint — the trestle band (±0.95 world units) plus the
+     station platform's exact box — and it passed every sandbox pixel
+     scan while the live floor kept its bright yellow pair under the
+     station: the texture-space position the code computes is not where
+     the pair renders live, so a footprint fitted to the structure
+     misses by exactly the margin that matters. The suppression is now
+     a generous DISC around the whole 63rd x Halsted crossing (radius
+     10.5 world units — twice the station platform's farthest corner,
+     enough to absorb the live offset in any direction and to cover the
+     intersection plus the segments passing under the structure both
+     ways), unioned with the trestle band across the full pocket width.
+     Any arterial segment gets its painted pair CLIPPED out of that
+     zone, sub-interval by sub-interval, whatever its orientation.
+     Arterials clear of the crossing keep their double yellow: the
+     other wide E-W streets sit ~18 and ~11.5 world units from the
+     line, outside the disc. */
+  let lZone=null;
   if(lLineV>=0){
     const pwE=pocketWorld(nb)||{w:46,h:46}, vz=1000/pwE.h, ux=1000/pwE.w;
-    lBand={ tLo:lLineV-0.95*vz, tHi:lLineV+0.95*vz, sLo:lLineV-3.6*vz, sHi:lLineV-0.8*vz, uLo:508-4.5*ux, uHi:508+4.5*ux };
+    lZone={ tLo:lLineV-0.95*vz, tHi:lLineV+0.95*vz, cu:508, cv:lLineV, ru:10.5*ux, rv:10.5*vz };
   }
   function underL(u,v){
-    if(!lBand) return false;
-    if(v>=lBand.tLo&&v<=lBand.tHi) return true; /* beneath the trestle */
-    return v>=lBand.sLo&&v<=lBand.sHi&&u>=lBand.uLo&&u<=lBand.uHi; /* beneath the station */
+    if(!lZone) return false;
+    if(v>=lZone.tLo&&v<=lZone.tHi) return true; /* beneath the trestle, full width */
+    const du=(u-lZone.cu)/lZone.ru, dv=(v-lZone.cv)/lZone.rv;
+    return du*du+dv*dv<=1; /* inside the generous crossing disc */
   }
   /* centre lines + lane dashes */
   segs.forEach(function(s){
@@ -2010,7 +2017,7 @@ function drawRoadDressing(g,nb,T,dark){
       if(lLineV>=0){ const midV=(1-((s.y1+s.y2)/2-T.y0)/T.ph)*1000, duL=dx/T.pw*1000, dvL=-dy/T.ph*1000;
         if(Math.abs(midV-lLineV)<16&&Math.abs(dvL)<=Math.abs(duL)*0.45) return; /* the trestle's street: steel only, no flat paint */ }
       g.strokeStyle=dark?"rgba(185,143,29,.9)":"rgba(216,169,31,.92)"; g.lineWidth=Math.max(1.1,rp*0.055);
-      if(lBand){
+      if(lZone){
         /* clipped pair: walk the segment in pocket space, keep only
            the runs that are not under the structure or the station */
         const u1=(s.x1-T.x0)/T.pw*1000, v1=(1-(s.y1-T.y0)/T.ph)*1000, u2=(s.x2-T.x0)/T.pw*1000, v2=(1-(s.y2-T.y0)/T.ph)*1000;
@@ -3985,25 +3992,25 @@ function buildGeometryCorrections(grp, nb, pw){
     was a 15-deep strip of pale blue parked past the frame edge, so it read
     as a band, not a lake. Now a deep, saturated water body running from a
     sand shoreline at the pocket's north edge out to the horizon. */
-    const shore5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,2.2), new THREE.MeshStandardMaterial({color:0xd9c08a,roughness:.95,metalness:0}));
+    const shore5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,2.2), new THREE.MeshStandardMaterial({color:0xc9a86a,roughness:.95,metalness:0,fog:false}));
     shore5.rotation.x=-Math.PI/2; shore5.position.set(0,0.012,-pw.h/2-0.9); grp.add(shore5);
-    /* deepened (repro pass item 8): the lake read as haze, not water —
-       the audit saw "no lake" on the floor and a washed-out band in
-       the preview. Measured on the rendered frame, the cause is this
-       build's colour pipeline: hex colours are treated as LINEAR and
-       re-encoded to sRGB on output, roughly doubling the perceived
-       brightness of a mid-blue, and a smooth Standard surface added
-       a broad sun glint on top (the frame looks at the water from
-       the south, sun behind the camera). 0x2e6db0 therefore rendered
-       at the sky's own pale blue. The water is now Lambert (no
-       specular path) with hex values chosen in the pipeline's own
-       terms — they render as a saturated deep blue, verified by
-       sampling the rendered frame — with a darker deep-water plane
-       beyond it. */
-    const wmat=new THREE.MeshLambertMaterial({color:0x0a2a4d});
+    /* deepened again (final pass): the calibrated Lambert hexes sampled
+       deep in the harness yet still washed out live — the wash is the
+       SCENE FOG, not the hex. Both fog setups (the grade's 70–215 and
+       the theme's 52–105, colour 0xc7e2f2) sit squarely across the
+       lake's distance from every camera the game uses, so the water
+       was blended most of the way to pale fog colour before any hex
+       mattered, and the sand shore washed into a second pale band
+       beside it. The water and shore materials now render with fog
+       DISABLED and the water is an unlit deep blue (Basic: no lighting
+       path can lift it either), in hexes that read as deep water under
+       both colour-pipeline behaviours — converted they land near
+       (28,98,138), unconverted they are deep navy — with a darker
+       deep-water plane beyond. */
+    const wmat=new THREE.MeshBasicMaterial({color:0x021f42, fog:false});
     const wp5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,64), wmat);
     wp5.rotation.x=-Math.PI/2; wp5.position.set(0,0.01,-pw.h/2-1.6-31); grp.add(wp5); T3.lakePlane=wp5;
-    const deep5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,40), new THREE.MeshLambertMaterial({color:0x061a33}));
+    const deep5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,40), new THREE.MeshBasicMaterial({color:0x01142e, fog:false}));
     deep5.rotation.x=-Math.PI/2; deep5.position.set(0,0.008,-pw.h/2-1.6-64-19); grp.add(deep5);
   }
   if(nb.id==="hyde-park"&&pk.names&&pk.names[0]){ /* fountain + statue massing on the Square island */
@@ -8972,7 +8979,19 @@ function clockTick(){
   if(ph!==clockState.lastPhase){ clockState.lastPhase=ph; if(typeof applyDayNight==="function") applyDayNight(); }
   clockRenderText();
 }
-setInterval(function(){ if(!clockState.paused){ clockState.idle=Math.min(959, clockState.idle+1); var F=(typeof finEnsure==="function")?finEnsure():null; if(F&&clockState.goal<F.gday*1440+480+clockState.idle) clockState.goal=F.gday*1440+480+clockState.idle; } clockTick(); }, 1250);
+setInterval(function(){ if(!clockState.paused){ clockState.idle=Math.min(959, clockState.idle+1); var F=(typeof finEnsure==="function")?finEnsure():null; if(F&&clockState.goal<F.gday*1440+480+clockState.idle) clockState.goal=F.gday*1440+480+clockState.idle; } clockTick();
+  /* DAY ROLLOVER (live finding): the idle tick caps at 959 minutes, so
+     the goal could never pass 11:59 PM of the current game day — at 3x
+     the display swept to 11:59 PM and halted there indefinitely, and
+     only the Advance 7 Days / Advance Month buttons ever moved the
+     date. When the ticking clock has actually ARRIVED at the end of
+     the day (idle exhausted and the display caught up to the day's
+     last minute), fire the same advanceDays(1) the buttons fire — the
+     full day-change processing — and let its sweep carry the display
+     through midnight to the next morning's 8:00 AM start. idle resets
+     to 0 inside advanceDays, so this fires once per day, never in a
+     burst; a paused clock and a finished campaign never roll over. */
+  if(!clockState.paused&&clockState.started&&typeof advanceDays==="function"&&!(typeof S!=="undefined"&&S&&S.finished)){ var F3=(typeof finEnsure==="function")?finEnsure():null; if(F3&&clockState.idle>=959&&clockState.disp>=F3.gday*1440+1439) advanceDays(1); } }, 1250);
 setInterval(clockTick, 40);
 var _wxAdvanceDays=advanceDays;
 advanceDays=function(n){
