@@ -1186,6 +1186,79 @@ function pocketLine(g,T,pts){
 /* Shared base layer: pocket ground, water/park polygons, ambient footprints,
    rail, and the real road polylines with name labels. Used by the 2D painting
    and by the 3D floor's ground texture — one geometry, two depths. */
+/* ================= GEOMETRY CORRECTION HELPERS (Dec 31, 2026) =================
+   Built from the satellite + Street View fidelity audit. Everything here
+   derives from the pocket data the game already ships (road width classes,
+   footprint polygons, park/water polygons, street-name anchors) — no
+   imagery ships and no footprint is invented. Where the pocket carries no
+   geometry for a real feature (rail in Winter Park / Maplewood / West End,
+   park polygons in the Ville / East Nashville / West End), the feature is
+   NOT faked; it is named in the build report as beyond the data. The one
+   exception is Lake Erie: North Collinwood's pocket ships wat:[] yet its
+   north edge IS the lake shore, a first-order geographic fact, so the
+   shoreline is drawn from the pocket's own north edge. */
+/* Asphalt width as a fraction of pocket width, by OSM width class.
+   The old code multiplied the class by one factor for every street, so a
+   residential street and a multi-lane arterial differed by barely 2x and
+   the pale sidewalk underlay (a second, larger multiplier) made every
+   road read as one wide pale ribbon — wider than a house is long on
+   Englewood, Tower Grove South and West End. The hierarchy below is the
+   real one: arterial > collector > residential > alley, with residential
+   pavement landing at roughly 0.55–0.7x a median house frontage and
+   alleys at a single car's width. Houses sit at their real footprint
+   positions, so narrowing the minor streets restores the real tight
+   house-to-street relationship the audit measured. */
+function roadAsphaltF(w){
+  if(w>=3) return 0.050;   /* multi-lane arterial: Manchester, Florissant, S Grand, MLK, 63rd, Lake, Park Ave, Tuscaloosa, E 185th */
+  if(w>=2.4) return 0.043; /* primary arterial / boulevard */
+  if(w>=1.9) return 0.035; /* collector */
+  if(w>=1.3) return 0.024; /* residential */
+  return 0.0135;           /* alley / service */
+}
+function roadSectionF(w){ /* concrete section incl. curbs/sidewalk where the class carries one */
+  return w>=1.3 ? roadAsphaltF(w)*1.22 : roadAsphaltF(w);
+}
+/* Signature intersections, computed from the pocket itself: crossings of
+   an arterial (class >= 1.9) with another street of class >= 1.3,
+   clustered. Commercial frontage, plaza features and tower massing all
+   key off these nodes, so every map treats its own real node — Park Ave,
+   Hyde Park Square, Manchester x Sutton, Five Points, Lake St, S Grand,
+   E 185th, MLK, 63rd x Halsted, Tuscaloosa, Florissant, Forsyth x Hanley. */
+function arterialNodes(pk){
+  if(!pk||!pk.roads) return [];
+  const segs=[];
+  pk.roads.forEach(function(r){ const a=r[1]; for(let i=0;i+3<a.length;i+=2) segs.push({x1:a[i],y1:a[i+1],x2:a[i+2],y2:a[i+3],w:r[0]}); });
+  const raw=[];
+  for(let i=0;i<segs.length;i++){ const A=segs[i]; if(A.w<1.9) continue;
+    for(let j=0;j<segs.length;j++){ if(i===j) continue; const B=segs[j]; if(B.w<1.3) continue;
+      const d=(A.x2-A.x1)*(B.y2-B.y1)-(A.y2-A.y1)*(B.x2-B.x1); if(Math.abs(d)<1e-9) continue;
+      const t=((B.x1-A.x1)*(B.y2-B.y1)-(B.y1-A.y1)*(B.x2-B.x1))/d;
+      const u=((B.x1-A.x1)*(A.y2-A.y1)-(B.y1-A.y1)*(A.x2-A.x1))/d;
+      if(t>0.02&&t<0.98&&u>0.02&&u<0.98) raw.push([A.x1+(A.x2-A.x1)*t, A.y1+(A.y2-A.y1)*t]);
+    }
+  }
+  const nodes=[];
+  raw.forEach(function(p){ for(let k=0;k<nodes.length;k++){ if(Math.hypot(nodes[k][0]-p[0],nodes[k][1]-p[1])<95) return; } nodes.push(p); });
+  return nodes;
+}
+function nearestNodeDist(nodes,u,v){ let d=1e18; (nodes||[]).forEach(function(n){ d=Math.min(d,Math.hypot(n[0]-u,n[1]-v)); }); return d; }
+function pointInPoly(u,v,poly){ /* flat [x,y,...] pocket coords */
+  let inside=false;
+  for(let i=0,j=poly.length-2;i<poly.length;j=i,i+=2){
+    const xi=poly[i],yi=poly[i+1],xj=poly[j],yj=poly[j+1];
+    if(((yi>v)!==(yj>v))&&(u<(xj-xi)*(v-yi)/(yj-yi)+xi)) inside=!inside;
+  }
+  return inside;
+}
+function distToRoads(pk,u,v){ /* min distance (pocket units) from a point to any road centreline */
+  let d=1e18; if(!pk||!pk.roads) return d;
+  pk.roads.forEach(function(r){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){
+    const x1=a[i],y1=a[i+1],x2=a[i+2],y2=a[i+3],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy||1;
+    let t=((u-x1)*dx+(v-y1)*dy)/L2; t=Math.max(0,Math.min(1,t));
+    d=Math.min(d,Math.hypot(u-(x1+dx*t),v-(y1+dy*t)));
+  }});
+  return d;
+}
 function drawPocketBase(g,nb,T,opts){
   opts=opts||{};
   const pk=pocketOf(nb); if(!pk) return;
@@ -1202,6 +1275,40 @@ function drawPocketBase(g,nb,T,opts){
   })();
   pk.wat.forEach(function(p){ pocketPoly(g,T,p,dark?"#33506e":"#8fc0e8"); });
   pk.grn.forEach(function(p){ pocketPoly(g,T,p,dark?"#274435":"#6f9e52"); });
+  /* PARKS READ AS PARKS (geometry correction): every real park polygon
+     gets a path network — light gravel walks from its centroid out to its
+     edges — instead of one blank green fill. Canopy is added in 3D by
+     buildPocketLayer, sampled inside these same polygons. */
+  pk.grn.forEach(function(p,gi){
+    if(!p||p.length<8) return;
+    let cu=0,cv=0,n=0; for(let i=0;i+1<p.length;i+=2){ cu+=p[i]; cv+=p[i+1]; n++; } if(!n) return; cu/=n; cv/=n;
+    const cx=T.X(cu/1000), cy=T.Y(cv/1000);
+    g.strokeStyle=dark?"rgba(196,178,140,.5)":"rgba(226,210,168,.75)"; g.lineCap="round";
+    g.lineWidth=Math.max(2,T.pw*0.007);
+    const step=Math.max(1,Math.floor(n/4));
+    for(let k=0;k<n;k+=step){ g.beginPath(); g.moveTo(cx,cy); g.lineTo(T.X(p[k*2]/1000),T.Y(p[k*2+1]/1000)); g.stroke(); }
+    /* a small plaza node at the centroid so paths read as a system */
+    g.fillStyle=dark?"rgba(196,178,140,.45)":"rgba(226,210,168,.7)";
+    g.beginPath(); g.ellipse(cx,cy,T.pw*0.012,T.ph*0.012,0,0,7); g.fill();
+  });
+  /* LAKE ERIE (North Collinwood): the pocket ships no water polygon, but
+     its north edge is the lake shore — the audit found green void where
+     the lake is. The shoreline is drawn along the pocket's north edge
+     with a seeded wobble and a sand strip, so E 185th x Lake Shore reads
+     against water, not lawn. */
+  if(nb.id==="north-collinwood"){
+    const lr=seededRand(seedFor(nb.id+"|shore"));
+    const shore=[]; for(let s=0;s<=20;s++){ shore.push([s/20, 0.945+Math.sin(s*1.7)*0.008+(lr()-0.5)*0.006]); }
+    g.beginPath(); g.moveTo(T.X(0),T.Y(1));
+    shore.forEach(function(pt){ g.lineTo(T.X(pt[0]),T.Y(pt[1])); });
+    g.lineTo(T.X(1),T.Y(1)); g.closePath();
+    g.fillStyle=dark?"#2c4a68":"#7fb2dd"; g.fill();
+    g.strokeStyle=dark?"rgba(214,196,150,.55)":"rgba(232,214,164,.9)"; g.lineWidth=Math.max(3,T.pw*0.006); g.lineCap="round";
+    g.beginPath(); shore.forEach(function(pt,i){ const x=T.X(pt[0]),y=T.Y(pt[1]); if(i===0) g.moveTo(x,y); else g.lineTo(x,y); }); g.stroke();
+    /* gentle wave ticks on the water */
+    g.strokeStyle=dark?"rgba(190,214,235,.25)":"rgba(255,255,255,.4)"; g.lineWidth=Math.max(1,T.pw*0.0016);
+    for(let wv=0;wv<26;wv++){ const wx=T.x0+lr()*T.pw, wy=T.Y(0.965+lr()*0.03); g.beginPath(); g.moveTo(wx,wy); g.lineTo(wx+T.pw*0.018,wy); g.stroke(); }
+  }
   g.fillStyle=dark?"rgba(215,205,185,.45)":"rgba(122,106,84,.40)";
   pk.bld.forEach(function(p){ pocketPoly(g,T,p,g.fillStyle); });
   if(pk.rail&&pk.rail.length){
@@ -1219,9 +1326,42 @@ function drawPocketBase(g,nb,T,opts){
      underlay wider than the asphalt, so every road reads road-vs-sidewalk;
      asphalt is a dark mid-grey with a per-street tonal shift, never one
      flat fill for the whole map. */
-  pk.roads.forEach(function(r){ g.strokeStyle=dark?"#4d5a66":"#c7ced1"; g.lineWidth=Math.max(2.6,r[0]*0.044*T.pw); pocketLine(g,T,r[1]); });
-  pk.roads.forEach(function(r,ri){ const rnd=seededRand(seedFor(nb.id+"|asph|"+ri)); const l=dark? 15+rnd()*7 : 30+rnd()*9; g.strokeStyle="rgb("+Math.round(l*0.92)+","+Math.round(l*0.98)+","+Math.round(l*1.1)+")"; g.lineWidth=Math.max(1.6,r[0]*0.031*T.pw); pocketLine(g,T,r[1]); });
+  /* GEOMETRY CORRECTION — ROADS DRAWN BY CLASS, NARROW FIRST.
+     Two rendering defects fixed here: (1) widths now come from
+     roadAsphaltF/roadSectionF (the real hierarchy) instead of one
+     multiplier for every class — the old pale section underlay was the
+     single widest element on the floor and made every street read as
+     the same wide ribbon; (2) roads are painted in ascending width
+     order, alleys first and arterials LAST, so a fragmented minor way
+     can never paint across an arterial and chop it into apparent loops.
+     That draw order was the North Collinwood defect: Lake Shore Blvd's
+     many short OSM way fragments, painted in raw data order interleaved
+     with side streets and service drives, read as a tangled scribble at
+     E 185th; with class ordering the arterial draws as one continuous
+     legible band and the grid reads as a grid. Winter Park's Park Ave
+     paints in brick, per the real street, with angled-parking ticks. */
+  const _roadsByClass=pk.roads.slice().sort(function(a,b){ return a[0]-b[0]; });
+  _roadsByClass.forEach(function(r){ if(r[0]<1.3) return; g.strokeStyle=dark?"#4d5a66":"#c7ced1"; g.lineWidth=Math.max(2.2,roadSectionF(r[0])*T.pw); pocketLine(g,T,r[1]); });
+  _roadsByClass.forEach(function(r,ri){ const rnd=seededRand(seedFor(nb.id+"|asph|"+ri)); const l=dark? 15+rnd()*7 : 30+rnd()*9; const isParkAve=(nb.id==="winter-park"&&r[0]>=1.9); g.strokeStyle=isParkAve?(dark?"rgb(96,52,40)":"rgb(156,84,62)"):"rgb("+Math.round(l*0.92)+","+Math.round(l*0.98)+","+Math.round(l*1.1)+")"; g.lineWidth=Math.max(1.4,roadAsphaltF(r[0])*T.pw); pocketLine(g,T,r[1]); });
+  if(nb.id==="winter-park"){ /* angled parking ticks along Park Ave's brick run */
+    g.strokeStyle=dark?"rgba(240,235,225,.4)":"rgba(250,248,240,.65)"; g.lineWidth=Math.max(1,T.pw*0.0016);
+    pk.roads.forEach(function(r){ if(r[0]<1.9) return; const a=r[1]; for(let i=0;i+3<a.length;i+=2){ const x1=T.X(a[i]/1000),y1=T.Y(a[i+1]/1000),x2=T.X(a[i+2]/1000),y2=T.Y(a[i+3]/1000); const len=Math.hypot(x2-x1,y2-y1); if(len<26) continue; const dx=(x2-x1)/len,dy=(y2-y1)/len,nx=-dy,ny=dx,rp=roadAsphaltF(r[0])*T.pw; const nT=Math.floor(len/13); for(let t2=1;t2<nT;t2++){ const f=t2/nT,bx=x1+(x2-x1)*f,by=y1+(y2-y1)*f; [-1,1].forEach(function(sd){ g.beginPath(); g.moveTo(bx+nx*rp*0.5*sd,by+ny*rp*0.5*sd); g.lineTo(bx+nx*rp*0.5*sd+dx*rp*0.34,by+ny*rp*0.5*sd+dy*rp*0.34); g.stroke(); }); } } });
+  }
   if(!opts.noDress) drawRoadDressing(g,nb,T,dark);
+  /* HYDE PARK SQUARE (geometry correction): the landscaped plaza island
+     in the middle of Erie Ave at the Square's name anchor — green island,
+     stone rim, plaza disc at its heart (the 3D fountain/statue massing
+     sits on this disc in buildPocketLayer). Drawn after the roads so it
+     sits IN the avenue, ringed by the commercial fronts the node rule
+     builds around it. */
+  if(nb.id==="hyde-park"&&pk.names&&pk.names[0]){
+    const nm=pk.names[0], ix=T.X(nm[1]/1000), iy=T.Y(nm[2]/1000);
+    g.save(); g.translate(ix,iy); g.rotate(-(nm[3]||0)*Math.PI/180);
+    g.fillStyle=dark?"#274435":"#5d8a46"; g.beginPath(); g.ellipse(0,0,T.pw*0.058,T.ph*0.021,0,0,7); g.fill();
+    g.strokeStyle=dark?"#8a8272":"#c9bfa4"; g.lineWidth=Math.max(2,T.pw*0.0035); g.stroke();
+    g.fillStyle=dark?"rgba(196,178,140,.5)":"rgba(226,210,168,.85)"; g.beginPath(); g.ellipse(0,0,T.pw*0.020,T.ph*0.009,0,0,7); g.fill();
+    g.restore();
+  }
   if(opts.labels&&pk.names){
     g.textAlign="center"; g.textBaseline="middle";
     pk.names.forEach(function(nm){
@@ -1249,7 +1389,7 @@ function drawRoadDressing(g,nb,T,dark){
   const segs=[];
   pk.roads.forEach(function(r,ri){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){ const x1=T.X(a[i]/1000),y1=T.Y(a[i+1]/1000),x2=T.X(a[i+2]/1000),y2=T.Y(a[i+3]/1000); const len=Math.hypot(x2-x1,y2-y1); if(len>4) segs.push({x1:x1,y1:y1,x2:x2,y2:y2,w:r[0],ri:ri,len:len}); } });
   if(!segs.length) return;
-  const roadPx=function(w){ return Math.max(1.6,w*0.031*T.pw); };
+  const roadPx=function(w){ return Math.max(1.4,roadAsphaltF(w)*T.pw); }; /* markings sized off the corrected per-class asphalt widths */
   /* patching, tar snakes, stains — seeded wear on the asphalt itself */
   const rnd=seededRand(seedFor(nb.id+"|roadwear"));
   for(let i=0;i<52;i++){
@@ -2874,29 +3014,97 @@ function buildPocketLayer(){
   T3.ambWinMat=ambWinMat;
   const _unitBox=new THREE.BoxGeometry(1,1,1); _unitBox.translate(0,0.5,0);
   const _ambRnd=seededRand(seedFor(nb.id+"|amb"));
+  const _ambNodes=arterialNodes(pk); /* signature intersections for this pocket, computed once */
   let _bankGrp=null, _bankDist=1e9, _bankDims=null;
   pk.amb.forEach(function(b,bi){
     const wdt=Math.max(0.55, b[2]/1000*pw.w), dep=Math.max(0.55, b[3]/1000*pw.h);
     const bg2=new THREE.Group();
-    const bh=clamp(Math.min(wdt,dep)*(0.5+_ambRnd()*0.35),0.85,2.7)*(_ambRnd()<0.22?1.55:1);
-    const body=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
-    body.scale.set(wdt,bh,dep); body.castShadow=true; body.receiveShadow=true; bg2.add(body);
-    if(_ambForm.roof==="parapet"||_ambRnd()<0.3){
-      const slab=new THREE.Mesh(_unitBox, ambRoofMats[bi%ambRoofMats.length]);
-      slab.scale.set(wdt*1.04,0.14,dep*1.04); slab.position.y=bh; bg2.add(slab);
+    /* GEOMETRY CORRECTION — CLASSIFIED MASSING (audit items 3 + 4).
+       Every ambient footprint is classified from the pocket's own
+       metrics before it is built:
+       · COMMERCIAL — within ~120 pocket units of a computed arterial
+         node (arterialNodes): storefront glass base, awning + signage
+         band in the texture system, flat parapet, minimum two storeys.
+         This is what puts shops on Park Ave, at Hyde Park Square,
+         Manchester x Sutton, Five Points, Lake St, S Grand, E 185th,
+         MLK, 63rd x Halsted, Tuscaloosa and Florissant instead of
+         houses (the audit found the frontage missing on 11 of 12).
+       · LARGE — footprint longer than ~5.5 world units or area over
+         ~16: never one blank slab again. The mass breaks into bays
+         along its long axis with stepped heights, a parapet cap per
+         bay and a punched window rhythm; schools / hospitals / big-box
+         read as their class.
+       · TOWER — Clayton only: footprints near the Forsyth anchor in
+         the downtown core rise as office towers, height scaled from
+         footprint area (the pocket carries no level tags, so footprint
+         scale is the honest proxy the audit prescribed), with a
+         setback crown. Clayton stops reading as a suburb.
+       · HOUSE — everything else keeps the previous varied house form.
+       All of it stays non-interactive: nothing here touches pickables. */
+    const _nodes=_ambNodes, _nd=nearestNodeDist(_nodes,b[0],b[1]);
+    const _area=wdt*dep, _long=Math.max(wdt,dep);
+    const _isTower=(nb.id==="clayton"&&_nd<300&&_area>7);
+    const _isLarge=(!_isTower&&(_long>5.5||_area>16));
+    const _isCommercial=(!_isTower&&(_nd<125||(nb.id==="east-nashville"&&bi%3===0)));
+    let bh=clamp(Math.min(wdt,dep)*(0.5+_ambRnd()*0.35),0.85,2.7)*(_ambRnd()<0.22?1.55:1);
+    if(_isCommercial) bh=Math.max(bh,2.0+_ambRnd()*0.7);
+    if(_isLarge) bh=clamp(1.9+_ambRnd()*1.1,1.9,3.2);
+    if(_isTower) bh=clamp(3.2+_area*0.55,4.2,11.5);
+    let body;
+    if(_isLarge||_isTower){
+      body=new THREE.Group();
+      const bays=_isTower?1:Math.max(2,Math.min(4,Math.round(_long/3.4)));
+      const alongX=wdt>=dep;
+      for(let by=0;by<bays;by++){
+        const f0=by/bays, f1=(by+1)/bays;
+        const seg=new THREE.Mesh(_unitBox, ambMats[(bi+by)%ambMats.length]);
+        const bhBy=bh*(by===Math.floor(bays/2)?1:0.86+_ambRnd()*0.14);
+        if(alongX){ seg.scale.set(wdt/bays*0.995,bhBy,dep); seg.position.set(-wdt/2+wdt*(f0+f1)/2,0,0); }
+        else { seg.scale.set(wdt,bhBy,dep/bays*0.995); seg.position.set(0,0,-dep/2+dep*(f0+f1)/2); }
+        seg.castShadow=true; seg.receiveShadow=true; body.add(seg);
+        const cap=new THREE.Mesh(_unitBox, ambRoofMats[(bi+by)%ambRoofMats.length]);
+        if(alongX){ cap.scale.set(wdt/bays*1.01,0.15,dep*1.03); cap.position.set(seg.position.x,bhBy,0); }
+        else { cap.scale.set(wdt*1.03,0.15,dep/bays*1.01); cap.position.set(0,bhBy,seg.position.z); }
+        body.add(cap);
+        if(by===0) body.userData.mainSeg=seg;
+      }
+      if(_isTower){ /* setback crown so the tower reads as a tower, not a stack */
+        const crown=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
+        crown.scale.set(wdt*0.62,1.1,dep*0.62); crown.position.y=bh; body.add(crown);
+        const crownCap=new THREE.Mesh(_unitBox, ambRoofMats[0]); crownCap.scale.set(wdt*0.66,0.14,dep*0.66); crownCap.position.y=bh+1.1; body.add(crownCap);
+      }
+      bg2.add(body);
+      /* punched window rhythm across the long face */
+      const nWin=Math.max(2,Math.floor(_long/1.15));
+      for(let wi2=0;wi2<nWin;wi2++){ const f=(wi2+0.5)/nWin-0.5;
+        const win2=new THREE.Mesh(new THREE.PlaneGeometry(0.5,0.62), ambWinMat);
+        if(alongX) win2.position.set(f*wdt, bh*0.58, dep/2+0.012); else { win2.position.set(wdt/2+0.012, bh*0.58, f*dep); win2.rotation.y=Math.PI/2; }
+        bg2.add(win2);
+      }
     } else {
-      const rf=new THREE.Mesh(roofGeometry(1,1,1), ambRoofMats[bi%ambRoofMats.length]);
-      rf.scale.set(wdt*1.06, clamp(bh*0.42,0.4,1.1), dep*1.02); rf.position.y=bh; bg2.add(rf);
+      body=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
+      body.scale.set(wdt,bh,dep); body.castShadow=true; body.receiveShadow=true; bg2.add(body);
+      if(_ambForm.roof==="parapet"||_ambRnd()<0.3||_isCommercial){
+        const slab=new THREE.Mesh(_unitBox, ambRoofMats[bi%ambRoofMats.length]);
+        slab.scale.set(wdt*1.04,0.14,dep*1.04); slab.position.y=bh; bg2.add(slab);
+      } else {
+        const rf=new THREE.Mesh(roofGeometry(1,1,1), ambRoofMats[bi%ambRoofMats.length]);
+        rf.scale.set(wdt*1.06, clamp(bh*0.42,0.4,1.1), dep*1.02); rf.position.y=bh; bg2.add(rf);
+      }
     }
-    /* East Nashville Five Points storefronts: wide glazed fronts on a
-       share of the ambient stock, per the real strip */
-    const storefront=(nb.id==="east-nashville"&&bi%3===0);
+    const storefront=_isCommercial;
     if(storefront){
-      const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.66,bh*0.44), ambWinMat);
-      win.position.set(0, bh*0.42, dep/2+0.012); bg2.add(win);
-      const awn=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.7,0.42), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.85, side:THREE.DoubleSide}));
-      awn.position.set(0, bh*0.72, dep/2+0.22); awn.rotation.x=-0.5; bg2.add(awn);
-    } else for(let wi=0;wi<2;wi++){
+      const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.72,Math.min(1.05,bh*0.4)), ambWinMat);
+      win.position.set(0, Math.min(0.62,bh*0.3), dep/2+0.012); bg2.add(win);
+      const band=new THREE.Mesh(new THREE.BoxGeometry(wdt*0.78,0.3,0.06), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.8}));
+      band.position.set(0, Math.min(1.32,bh*0.55), dep/2+0.03); bg2.add(band);
+      const awn=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.74,0.44), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.85, side:THREE.DoubleSide}));
+      awn.position.set(0, Math.min(1.2,bh*0.5), dep/2+0.24); awn.rotation.x=-0.5; bg2.add(awn);
+      if(bh>2.1) for(let wi=0;wi<2;wi++){ /* upper-floor windows over the shopfront */
+        const win3=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.2,bh*0.24), ambWinMat);
+        win3.position.set((wi===0?-1:1)*wdt*0.24, bh*0.78, dep/2+0.012); bg2.add(win3);
+      }
+    } else if(!_isLarge&&!_isTower) for(let wi=0;wi<2;wi++){
       const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.22,bh*0.3), ambWinMat);
       win.position.set((wi===0?-1:1)*wdt*0.24, bh*0.55, dep/2+0.012); bg2.add(win);
     }
@@ -2909,7 +3117,7 @@ function buildPocketLayer(){
      square gets the limestone ashlar face, a striped awning run and a
      stone step — the pocket's signature commercial front */
   if(_bankGrp&&_bankDims){
-    _bankDims.body.material=new THREE.MeshStandardMaterial({map:TEXC.stone, color:0xffffff, roughness:.85});
+    (_bankDims.body.userData.mainSeg||_bankDims.body).material=new THREE.MeshStandardMaterial({map:TEXC.stone, color:0xffffff, roughness:.85});
     const awn2=new THREE.Mesh(new THREE.PlaneGeometry(_bankDims.w*0.8,0.5), new THREE.MeshStandardMaterial({map:TEXC.awning, roughness:.85, side:THREE.DoubleSide}));
     awn2.position.set(0,_bankDims.h*0.66,_bankDims.d/2+0.26); awn2.rotation.x=-0.5; _bankGrp.add(awn2);
     const step2=new THREE.Mesh(new THREE.BoxGeometry(_bankDims.w*0.5,0.12,_bankDims.d*0.22), new THREE.MeshStandardMaterial({map:TEXC.stone, roughness:.9}));
@@ -2924,7 +3132,7 @@ function buildPocketLayer(){
   pk.trees.forEach(function(tp,i){ const tr=makeTree((tp[0]/1000-0.5)*pw.w,(0.5-tp[1]/1000)*pw.h,0.9+(i%3)*0.18,kindFor(i),i); tr.visible=i<Math.max(want,6); grp.add(tr); T3.trees.push(tr); regFol(tr); });
   /* seeded street/yard trees along the real roads, up to the per-map cap —
      they cast real shadows now, like the pocket trees */
-  roadSamples(nb, 14, "|trees", 70).forEach(function(smp,i){
+  roadSamples(nb, 20, "|trees", 70).forEach(function(smp,i){
     const tr=makeTree(smp.x + smp.nx*2.6, smp.z - smp.ny*2.6, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
     grp.add(tr); T3.trees.push(tr); regFol(tr);
   });
@@ -2944,7 +3152,211 @@ function buildPocketLayer(){
   /* SIGNATURE ELEMENTS (audit item 5) */
   if(nb.id==="englewood"){ try{ buildElevatedL(grp, nb, pw); }catch(e){} }
   if(nb.id==="tower-grove-south"){ try{ buildParkFence(grp, nb, pw); }catch(e){} }
+  try{ buildGeometryCorrections(grp, nb, pw); }catch(e){}
   if(typeof buildLife==="function"){ try{ buildLife(grp, nb); }catch(e){} }
+}
+/* ================= GEOMETRY CORRECTIONS: DENSITY, PARKS, RAIL, EDGES =================
+   Second half of the fidelity correction, called once per pocket from
+   buildPocketLayer. Everything derives from the pocket's own data:
+   bld polygons (every real footprint gets a building — the audit's
+   empty-green-block defect was that only the 42 largest footprints in
+   `amb` stood up in 3D while the other 50–140 real footprints lay flat
+   in the ground texture), grn polygons (canopy sampled INSIDE them),
+   rail polylines (ballast, ties, twin rails in 3D), and road endpoints
+   on the pocket border (continuation stubs so floors stop ending in
+   void). Named per-map features sit at the pocket's own anchors: name
+   points, computed arterial nodes, and the largest real footprints
+   (school, hospital, supermarket). All non-interactive, all in the
+   texture build's materials, cheap shared geometries for performance. */
+function makeCanopyTree(x,z,s,rnd){
+  const grp=new THREE.Group();
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.09*s,0.14*s,1.0*s,5), new THREE.MeshStandardMaterial({color:0x6b4a2f,roughness:.95}));
+  trunk.position.y=0.5*s; grp.add(trunk);
+  const col=new THREE.Color(0x4a7d38); const f=0.85+rnd()*0.3; col.r=clamp(col.r*f,0,1); col.g=clamp(col.g*f,0,1); col.b=clamp(col.b*f,0,1);
+  const m=new THREE.MeshStandardMaterial({color:col.getHex(),roughness:.95,flatShading:true});
+  if(!T3.foliage) T3.foliage=[];
+  T3.foliage.push({mat:m, base:col.clone()});
+  const b=new THREE.Mesh(new THREE.IcosahedronGeometry(0.95*s,1), m);
+  b.position.y=1.75*s; b.scale.y=0.85; b.castShadow=true; grp.add(b);
+  grp.position.set(x,0.09,z); return grp;
+}
+function buildGeometryCorrections(grp, nb, pw){
+  const pk=pocketOf(nb); if(!pk) return;
+  const rnd=seededRand(seedFor(nb.id+"|geo"));
+  const nodes=arterialNodes(pk);
+  const toWorld=function(u,v){ return [(u/1000-0.5)*pw.w,(0.5-v/1000)*pw.h]; };
+  /* ---- DENSITY INFILL: every bld footprint not already standing as an
+     amb building gets a house at its true centroid, sized from its true
+     polygon extents. Skips anything on a road centreline's doorstep,
+     inside a park/water polygon, or on a playable lot. East Nashville
+     infill south of the node takes the real tall-skinny form (narrow
+     frontage, near three storeys, front gable). ---- */
+  const ambC=pk.amb.map(function(a){ return [a[0],a[1],Math.max(a[2],a[3])]; });
+  const lotC=(pk.lots||[]).map(function(L){ return [L[0],L[1]]; });
+  const infillMats=[TEXC.brickSTL,TEXC.painted,TEXC.siding,TEXC.stucco].map(function(tx){ return new THREE.MeshStandardMaterial({map:tx,roughness:.92}); });
+  const infillRoofs=[TEXC.shingle,TEXC.shingleW].map(function(tx){ return new THREE.MeshStandardMaterial({map:tx,roughness:.9}); });
+  let infillCount=0;
+  (pk.bld||[]).forEach(function(poly,pi){
+    if(infillCount>=130) return;
+    let mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9,cu=0,cv=0,n=0;
+    for(let i=0;i+1<poly.length;i+=2){ const x=poly[i],y=poly[i+1]; mnx=Math.min(mnx,x); mxx=Math.max(mxx,x); mny=Math.min(mny,y); mxy=Math.max(mxy,y); cu+=x; cv+=y; n++; }
+    if(!n) return; cu/=n; cv/=n;
+    const wU=mxx-mnx, dU=mxy-mny; if(wU<6||dU<6||wU>95||dU>95) return; /* amb-scale footprints already stand; specks are sheds */
+    for(let a=0;a<ambC.length;a++){ if(Math.hypot(ambC[a][0]-cu,ambC[a][1]-cv)<ambC[a][2]*0.62) return; }
+    for(let l=0;l<lotC.length;l++){ if(Math.hypot(lotC[l][0]-cu,lotC[l][1]-cv)<52) return; }
+    let inGreen=false; (pk.grn||[]).forEach(function(gp){ if(pointInPoly(cu,cv,gp)) inGreen=true; });
+    (pk.wat||[]).forEach(function(wp){ if(pointInPoly(cu,cv,wp)) inGreen=true; });
+    if(inGreen) return;
+    if(distToRoads(pk,cu,cv)<Math.max(wU,dU)*0.34) return; /* footprint straddling a centreline = mapping fragment, not a house */
+    const w=Math.max(0.7,wU/1000*pw.w), d=Math.max(0.7,dU/1000*pw.h);
+    const tallSkinny=(nb.id==="east-nashville"&&cv<470);
+    const h=tallSkinny?2.7+rnd()*0.4:clamp(1.05+rnd()*0.65,1.0,1.8);
+    const g2=new THREE.Group();
+    const body=new THREE.Mesh(new THREE.BoxGeometry(tallSkinny?w*0.62:w,h,tallSkinny?d*1.15:d), infillMats[pi%infillMats.length]);
+    body.position.y=h/2; body.receiveShadow=true; g2.add(body);
+    const rf=new THREE.Mesh(roofGeometry(1,1,1), infillRoofs[pi%infillRoofs.length]);
+    rf.scale.set((tallSkinny?w*0.62:w)*1.05,0.55,d*1.0); rf.position.y=h; if(tallSkinny) rf.rotation.y=Math.PI/2;
+    g2.add(rf);
+    const wp2=toWorld(cu,cv); g2.position.set(wp2[0],0.02,wp2[1]);
+    grp.add(g2); infillCount++;
+  });
+  T3.infillCount=infillCount;
+  /* ---- PARK CANOPY + YARD TREES: sampled inside the real park
+     polygons at real density (a wooded park, not a lawn), plus yard
+     trees on built blocks away from roads and footprints — houses sit
+     partly under canopy the way the real streets read. Cheap two-mesh
+     trees keep the frame rate; species colours ride the season system
+     through T3.foliage like every other tree. ---- */
+  let parkTrees=0;
+  (pk.grn||[]).forEach(function(gp){
+    let mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9; for(let i=0;i+1<gp.length;i+=2){ mnx=Math.min(mnx,gp[i]); mxx=Math.max(mxx,gp[i]); mny=Math.min(mny,gp[i+1]); mxy=Math.max(mxy,gp[i+1]); }
+    const area=(mxx-mnx)*(mxy-mny)/1000;
+    const wantT=Math.min(64,Math.max(6,Math.round(area*0.55)));
+    let placed=0,guard=0;
+    while(placed<wantT&&guard++<wantT*30){
+      const u=mnx+rnd()*(mxx-mnx), v=mny+rnd()*(mxy-mny);
+      if(!pointInPoly(u,v,gp)) continue;
+      if(distToRoads(pk,u,v)<16) continue;
+      const wp3=toWorld(u,v); const tr=makeCanopyTree(wp3[0],wp3[1],0.95+rnd()*0.55,rnd);
+      grp.add(tr); if(!T3.trees) T3.trees=[]; T3.trees.push(tr); placed++; parkTrees++;
+    }
+  });
+  let yardTrees=0, yGuard=0;
+  while(yardTrees<16&&yGuard++<500){
+    const u=60+rnd()*880, v=60+rnd()*880;
+    if(distToRoads(pk,u,v)<26) continue;
+    let bad=false; (pk.grn||[]).forEach(function(gp){ if(pointInPoly(u,v,gp)) bad=true; });
+    (pk.wat||[]).forEach(function(wp){ if(pointInPoly(u,v,wp)) bad=true; });
+    ambC.forEach(function(a){ if(Math.hypot(a[0]-u,a[1]-v)<a[2]*0.7) bad=true; });
+    lotC.forEach(function(L){ if(Math.hypot(L[0]-u,L[1]-v)<40) bad=true; });
+    if(bad) continue;
+    const wp4=toWorld(u,v); const tr2=makeCanopyTree(wp4[0],wp4[1],0.8+rnd()*0.4,rnd);
+    grp.add(tr2); T3.trees.push(tr2); yardTrees++;
+  }
+  T3.parkTrees=parkTrees; T3.yardTrees=yardTrees;
+  /* ---- RAIL IN 3D where the pocket carries rail geometry (Oak Park,
+     Ferguson): ballast bed, ties, twin steel rails following the real
+     polylines. The ambient train already runs these paths. Pockets
+     without rail geometry get none — reported, not faked. ---- */
+  if(pk.rail&&pk.rail.length){
+    const balMat=new THREE.MeshStandardMaterial({color:0x5a5348,roughness:1});
+    const tieMat=new THREE.MeshStandardMaterial({color:0x3d3227,roughness:1});
+    const railMat=new THREE.MeshStandardMaterial({color:0x9aa2a8,roughness:.35,metalness:.7});
+    const seen={};
+    pk.rail.forEach(function(line){
+      const key=line.slice(0,4).join(","); if(seen[key]) return; seen[key]=1;
+      for(let i=0;i+3<line.length;i+=2){
+        const a=toWorld(line[i],line[i+1]), b=toWorld(line[i+2],line[i+3]);
+        const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz); if(len<0.5) continue;
+        const ang=Math.atan2(dx,dz), mx=(a[0]+b[0])/2, mz=(a[1]+b[1])/2, nx=-dz/len, nz=dx/len;
+        const bed=new THREE.Mesh(new THREE.BoxGeometry(1.7,0.07,len), balMat); bed.position.set(mx,0.05,mz); bed.rotation.y=ang; bed.receiveShadow=true; grp.add(bed);
+        [-0.42,0.42].forEach(function(o){ const rl=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.07,len), railMat); rl.position.set(mx+nx*o,0.14,mz+nz*o); rl.rotation.y=ang; grp.add(rl); });
+        const nT=Math.max(1,Math.floor(len/0.55));
+        for(let t=0;t<nT;t++){ const f=(t+0.5)/nT; const tie=new THREE.Mesh(new THREE.BoxGeometry(1.3,0.045,0.2), tieMat); tie.position.set(a[0]+dx*f,0.1,a[1]+dz*f); tie.rotation.y=ang; grp.add(tie); }
+      }
+    });
+    T3.hasRail3D=true;
+  }
+  /* ---- MAP EDGES: arterial/collector stubs continue past the pocket
+     border on the context ground, and the context disc gets a street-
+     grey ring near the pocket so the floor reads as a piece cut out of
+     a continuing city, not an island in green void. ---- */
+  const stubMat=new THREE.MeshStandardMaterial({color:0x4c5a68,roughness:.95});
+  (pk.roads||[]).forEach(function(r){
+    if(r[0]<1.9) return; const a=r[1];
+    [[0,1],[a.length-2,a.length-1]].forEach(function(end){
+      const u=a[end[0]], v=a[end[1]];
+      if(!(u<40||u>960||v<40||v>960)) return;
+      const iu=a[end[0]===0?2:a.length-4], iv=a[end[1]===0?3:a.length-3];
+      let dx=u-iu, dy=v-iv; const L=Math.hypot(dx,dy)||1; dx/=L; dy/=L;
+      const start=toWorld(u,v), wWorld=roadAsphaltF(r[0])*pw.w;
+      const stub=new THREE.Mesh(new THREE.BoxGeometry(wWorld,0.04,7), stubMat);
+      stub.position.set(start[0]+dx/1000*pw.w*3.5, 0.02, start[1]-dy/1000*pw.h*3.5);
+      stub.rotation.y=Math.atan2(dx*pw.w, -dy*pw.h); /* box length runs along its z axis; world dz flips the pocket v axis */
+      grp.add(stub);
+    });
+  });
+  /* ---- NAMED PER-MAP FEATURES ---- */
+  const stoneMat=new THREE.MeshStandardMaterial({map:TEXC.stone,roughness:.9});
+  if(nb.id==="north-collinwood"){ /* Lake Erie water plane continuing past the pocket's north edge */
+    const wmat=new THREE.MeshStandardMaterial({color:0x6ea3d4,roughness:.35,metalness:.05});
+    const wp5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,15), wmat);
+    wp5.rotation.x=-Math.PI/2; wp5.position.set(0,0.01,-pw.h/2-7.4); grp.add(wp5); T3.lakePlane=wp5;
+  }
+  if(nb.id==="hyde-park"&&pk.names&&pk.names[0]){ /* fountain + statue massing on the Square island */
+    const nm=pk.names[0], c=toWorld(nm[1],nm[2]);
+    const fg=new THREE.Group();
+    const basin=new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.15,0.34,18), stoneMat); basin.position.y=0.17; basin.castShadow=true; fg.add(basin);
+    const water=new THREE.Mesh(new THREE.CylinderGeometry(0.92,0.92,0.06,18), new THREE.MeshStandardMaterial({color:0x7fb2dd,roughness:.25})); water.position.y=0.33; fg.add(water);
+    const jet=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.16,0.75,8), stoneMat); jet.position.y=0.7; fg.add(jet);
+    const plinth=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.85,0.5), stoneMat); plinth.position.set(2.6,0.43,0); plinth.castShadow=true; fg.add(plinth);
+    const statue=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.95,0.3), new THREE.MeshStandardMaterial({color:0x4f5a52,roughness:.5,metalness:.55})); statue.position.set(2.6,1.33,0); statue.castShadow=true; fg.add(statue);
+    fg.position.set(c[0],0.05,c[1]); fg.rotation.y=-(nm[3]||0)*Math.PI/180; grp.add(fg);
+  }
+  if(nb.id==="tower-grove-south"&&nodes.length){ /* stone-pillared park entrance at the Grand/Arsenal node nearest the park */
+    let best=nodes[0],bd=1e18; nodes.forEach(function(n){ const d=Math.hypot(n[0]-602,n[1]-477); if(d<bd){ bd=d; best=n; } });
+    const c=toWorld(best[0],best[1]);
+    [-1.5,1.5].forEach(function(o){
+      const pil=new THREE.Mesh(new THREE.BoxGeometry(0.42,1.5,0.42), stoneMat); pil.position.set(c[0]+o,0.75,c[1]); pil.castShadow=true; grp.add(pil);
+      const cap2=new THREE.Mesh(new THREE.SphereGeometry(0.3,10,8), stoneMat); cap2.position.set(c[0]+o,1.62,c[1]); grp.add(cap2);
+    });
+  }
+  if(nb.id==="ferguson"){ /* SE-corner parking lot: asphalt pad with stall lines at the pocket's south-east */
+    const c=toWorld(880,120);
+    const pad=new THREE.Mesh(new THREE.BoxGeometry(9,0.05,6.5), new THREE.MeshStandardMaterial({color:0x3f4750,roughness:.9}));
+    pad.position.set(c[0],0.03,c[1]); pad.receiveShadow=true; grp.add(pad);
+    const lineMat=new THREE.MeshBasicMaterial({color:0xd8dee2});
+    for(let sLine=0;sLine<8;sLine++){ const ln=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.02,2.4), lineMat); ln.position.set(c[0]-3.9+sLine*1.1,0.07,c[1]-1.6); grp.add(ln); }
+    T3.parkingLot=true;
+  }
+  if(nb.id==="maplewood"){ /* Schnucks parking field in front of the largest footprint (NW of Manchester x Sutton) */
+    let big=pk.amb[0]; pk.amb.forEach(function(a){ if(a[2]*a[3]>big[2]*big[3]) big=a; });
+    const c=toWorld(big[0],big[1]); const wW=big[2]/1000*pw.w, dW=big[3]/1000*pw.h;
+    const pad=new THREE.Mesh(new THREE.BoxGeometry(wW*1.15,0.05,dW*0.8), new THREE.MeshStandardMaterial({color:0x424a52,roughness:.9}));
+    pad.position.set(c[0],0.03,c[1]+dW*0.85); pad.receiveShadow=true; grp.add(pad);
+    const lineMat2=new THREE.MeshBasicMaterial({color:0xd8dee2});
+    for(let s2=0;s2<Math.floor(wW/1.1);s2++){ const ln2=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.02,2.2), lineMat2); ln2.position.set(c[0]-wW/2+0.6+s2*1.1,0.07,c[1]+dW*0.85); grp.add(ln2); }
+  }
+  if(nb.id==="east-nashville"){ /* school + football field NW of Five Points: field with yard lines beside the largest footprint */
+    let big=pk.amb[0]; pk.amb.forEach(function(a){ if(a[2]*a[3]>big[2]*big[3]) big=a; });
+    const c=toWorld(big[0]-150,big[1]+40);
+    const field=new THREE.Mesh(new THREE.BoxGeometry(10,0.05,5.6), new THREE.MeshStandardMaterial({color:0x4d7d3a,roughness:1}));
+    field.position.set(c[0],0.03,c[1]); field.receiveShadow=true; grp.add(field);
+    const yl=new THREE.MeshBasicMaterial({color:0xeef2e8});
+    for(let yLine=0;yLine<=10;yLine++){ const ln3=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.02,5.6), yl); ln3.position.set(c[0]-5+yLine,0.07,c[1]); grp.add(ln3); }
+    T3.footballField=true;
+  }
+  if(nb.id==="west-end-bham"){ /* Princeton Baptist parking deck: open striped slab stack beside the hospital massing */
+    let big=pk.amb[0]; pk.amb.forEach(function(a){ if(a[2]*a[3]>big[2]*big[3]) big=a; });
+    const c=toWorld(big[0]+210,big[1]-40);
+    const deck=new THREE.Group();
+    for(let lvl=0;lvl<3;lvl++){
+      const slabD=new THREE.Mesh(new THREE.BoxGeometry(6.4,0.16,4.4), new THREE.MeshStandardMaterial({map:TEXC.concrete,roughness:.9}));
+      slabD.position.y=0.7+lvl*1.05; slabD.castShadow=true; deck.add(slabD);
+      [[-3,-2],[3,-2],[-3,2],[3,2]].forEach(function(cp){ const colD=new THREE.Mesh(new THREE.BoxGeometry(0.22,1.05,0.22), slabD.material); colD.position.set(cp[0],0.2+lvl*1.05+0.5,cp[1]); deck.add(colD); });
+    }
+    deck.position.set(c[0],0.02,c[1]); deck.rotation.y=(big[4]||0)*Math.PI/180; grp.add(deck); T3.parkingDeck=true;
+  }
 }
 /* Englewood's elevated 'L' at 63rd & Halsted: the pocket ships no rail
    geometry, so the structure follows the real road polyline passing
@@ -3427,7 +3839,7 @@ function init3D(){
   /* one real sun for the whole pocket: 2048 shadow map over a ±42 frustum
      so every building and tree throws its true shadow at every phase;
      the phase grades in applyDayNight move this same light */
-  sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-42; sun.shadow.camera.right=42; sun.shadow.camera.top=42; sun.shadow.camera.bottom=-42; sun.shadow.camera.far=140; sun.shadow.bias=-0.0006; try{ sun.shadow.normalBias=0.03; }catch(e){}
+  sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-42; sun.shadow.camera.right=42; sun.shadow.camera.top=42; sun.shadow.camera.bottom=-42; sun.shadow.camera.far=140; sun.shadow.bias=-0.0006; try{ sun.shadow.normalBias=0.03; sun.shadow.radius=4; }catch(e){} /* VFX pass: 2048 PCF-soft shadows, radius-softened edges, normal bias against acne at street zoom; the FPS scaler may step the map to 1024/512 (see VFX) */
   scene.add(sun); scene.add(new THREE.AmbientLight(0xffffff,0.12));
   T3={renderer:renderer,scene:scene,camera:camera,hemi:hemi,sun:sun,houseGroups:[],pickables:[],idsKey:null,staticMats:null,lights3d:[],
       theta:0,phi:0.92,radius:27,targetTheta:0,targetPhi:0.92,targetRadius:27,targetPos:new THREE.Vector3(0,0,2.8),camPos:new THREE.Vector3(0,0,2.8),clock:0};
@@ -7116,7 +7528,29 @@ document.addEventListener("keydown", function(ev){
 .tcluster .tc-btns{display:flex;gap:4px;margin-left:auto}
 .tcluster .tc-btns button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;padding:3px 8px;font-weight:800;font-size:11.5px;min-height:1.8rem}
 .tcluster .tc-btns button.on{background:var(--ink);color:var(--bg)}
-#wxOverlay{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+/* WEATHER OVERLAY — CONTAINMENT RULES (defect fix, Dec 31, 2026):
+   Hayden's live screenshot showed rain streaks across the whole picker
+   with every control dead. Cause: #wxOverlay was created as a
+   body-level position:fixed inset:0 layer (z-index 4) while the picker
+   screen is ordinary in-flow content with no z-index of its own, so the
+   weather layer painted over the entire viewport on every screen, and
+   its visibility was never gated to the floor at all. The fix is
+   structural, three parts: (1) the overlay now lives INSIDE #floorView
+   (the floor's own container) with position:absolute, so it is clipped
+   to the floor and disappears with #gameWrap whenever the picker, a
+   modal, the phone or any other surface is up — wxApply also gates on
+   those surfaces explicitly; (2) pointer-events:none !important on the
+   overlay AND every descendant, so it can never intercept input
+   anywhere, even if a future rule re-enables a child; (3) z-index 2
+   inside the floor — above the canvas, below the floor header (z 6),
+   badge (z 7), top strip (z 25), rail (z 30) and ops bar (z 70). The
+   same two rules were swept across every other full-screen layer:
+   .phone-overlay already ships pointer-events:none with only its frame
+   interactive; modals / .vc-overlay / .mode-screen / #companyScreen are
+   deliberate interactive dialogs shown one at a time, never ambient
+   overlays, and stay as they are. */
+#wxOverlay{position:absolute;inset:0;z-index:2;pointer-events:none!important;overflow:hidden}
+#wxOverlay *{pointer-events:none!important}
 #wxOverlay .wx-grade{position:absolute;inset:0}
 #wxOverlay .wx-rain{position:absolute;inset:-40% 0 0;height:180%;background:repeating-linear-gradient(97deg,transparent 0 26px,rgba(190,215,235,.28) 26px 27.5px,transparent 27.5px 52px);animation:wxRain .55s linear infinite}
 @keyframes wxRain{from{background-position:0 -120px}to{background-position:-34px 120px}}
@@ -7196,9 +7630,34 @@ function wxSeasonNote(){
   return w.season+" in a "+regName+" market: buyer appetite "+(m.buyer>=1?"+":"")+Math.round((m.buyer-1)*100)+"%, time-to-sell ×"+m.dom+(m.mot?" , new-lead motivation +"+m.mot+" and asks softer (the buy-in-winter edge)":"")+".";
 }
 /* ---------- weather rendering on the floor ---------- */
+/* The weather overlay may show ONLY while the player is actually on the
+   3D/2D floor: game wrapper visible, picker hidden, and no modal, phone,
+   company, mode or auth surface up. Anything else and the overlay is
+   display:none — the weather itself still exists (top strip + forecast),
+   it just has no business painting over UI. */
+function wxFloorVisible(){
+  var gw=document.getElementById("gameWrap"); if(!gw||gw.classList.contains("hidden")) return false;
+  var ss=document.getElementById("selectScreen"); if(ss&&!ss.classList.contains("hidden")) return false;
+  var blocked=document.querySelector(".modal.open,.vc-overlay.open,.mode-screen:not(.hidden),#companyScreen:not(.hidden),#authScreen:not(.hidden)");
+  if(blocked) return false;
+  var ph=document.querySelector(".phone-overlay"); if(ph&&!ph.classList.contains("hidden")) return false;
+  return true;
+}
+function wxGateOff(ov){
+  if(ov) ov.style.display="none";
+  if(window.__wxFlashInt){ clearInterval(window.__wxFlashInt); window.__wxFlashInt=null; }
+  var cv=document.getElementById("floor3dCanvas"); if(cv) cv.style.filter="";
+}
 function wxApply(){
   var ov=document.getElementById("wxOverlay");
-  if(!ov){ ov=document.createElement("div"); ov.id="wxOverlay"; ov.setAttribute("aria-hidden","true"); ov.innerHTML="<div class='wx-grade'></div><div class='wx-precip'></div><div class='wx-flash'></div>"; document.body.appendChild(ov); }
+  if(!ov){ ov=document.createElement("div"); ov.id="wxOverlay"; ov.setAttribute("aria-hidden","true"); ov.innerHTML="<div class='wx-grade'></div><div class='wx-precip'></div><div class='wx-flash'></div>"; }
+  /* containment: the overlay's home is the floor container itself, never
+     <body> — if an older save/session left it on the body, move it home */
+  var home=document.getElementById("floorView")||document.getElementById("floor3dWrap");
+  if(home&&ov.parentNode!==home) home.appendChild(ov);
+  ov.style.pointerEvents="none";
+  if(!wxFloorVisible()){ wxGateOff(ov); return; }
+  ov.style.display="";
   var w=wxToday(); if(!w) return;
   var grade=ov.querySelector(".wx-grade"), precip=ov.querySelector(".wx-precip");
   var g="", cls="";
@@ -7219,6 +7678,221 @@ function wxApply(){
     }, 4200);
   }
 }
+/* Containment enforcer: screen changes (picker, modals, phone) do not all
+   route through wxApply, so a light watchdog re-checks the gate and hides
+   the overlay the moment the floor is no longer the active surface. It
+   only ever HIDES — wxApply remains the one place that shows weather. */
+setInterval(function(){ try{ var ov=document.getElementById("wxOverlay"); if(ov&&ov.style.display!=="none"&&!wxFloorVisible()) wxGateOff(ov); }catch(e){} },700);
+/* ================= VFX ELEVATION (Dec 31, 2026) =================
+   Highest-quality weather / lighting / particle pass this single-file
+   Three.js medium holds, layered ON the floor only (the containment
+   rules above apply to every object here: scene children, never DOM
+   overlays, never input). Systems:
+   · RAIN — two GPU point layers (near 900 + far 1,400 streak sprites =
+     2,300 drops at High) with wind slant, density following storm
+     intensity, plus a 26-ring splash pool where drops land.
+   · SNOW — 1,100 drifting flakes at High; accumulation deepens over
+     consecutive snow days and whitens roofs/ground through the lot and
+     ground materials the season system already drives.
+   · FOG — exponential distance fog while fog state lasts (the linear
+     fog's hard horizon is the cheap look), plus low mist sheets so
+     rooftops emerge from it.
+   · STORM — lightning that actually lights the scene: a double-pulse
+     flash lifting hemisphere + sun + sky, on a 3–9s thunder cadence;
+     storm clouds darken the dome.
+   · SKY — gradient dome with drifting cloud sprites by day, stars at
+     night; lamp halos (sprites) in each neighborhood's fixture colour;
+     headlight glow pools on parked cars at night/rain.
+   · WET STREETS — while it rains and for ~90s after, the ground
+     material goes glossy (roughness down) and sky-coloured puddle
+     patches fade in, so lamps and windows smear on the asphalt.
+   · LIGHT SMOOTHING — sun position/intensity, hemisphere, sky and fog
+     colours lerp continuously toward the clock phase's targets in the
+     tick, so phase changes sweep instead of popping.
+   · PERFORMANCE LAW — an FPS watchdog steps quality down in notches
+     (particle draw counts → shadow map 2048→1024→512 → pixel ratio)
+     and back up when headroom returns; the player can force
+     Auto/High/Medium/Low in Settings (picker) and the floor controls.
+     Counts shipped at High: rain 2,300, snow 1,100, splashes 26,
+     shadow map 2048, pixel ratio ≤1.5. window.__vfxReport() exposes
+     the live fps / notch / counts for verification. */
+var VFX={ notch:0, baseNotch:0, mode:(function(){ try{ return localStorage.getItem("assigned-gfx")||"auto"; }catch(e){ return "auto"; } })(),
+  fps:0, frames:0, ft:0, upStreak:0, wet:0, flashT:-1, nextFlash:4, snowDepth:0, lastDay:-1, built:false };
+if(["high","medium","low"].indexOf(VFX.mode)>=0) VFX.baseNotch={high:0,medium:1,low:2}[VFX.mode];
+window.__gfxSet=function(m){ VFX.mode=m; if(["high","medium","low"].indexOf(m)>=0) VFX.baseNotch={high:0,medium:1,low:2}[m]; VFX.notch=VFX.baseNotch; try{ localStorage.setItem("assigned-gfx",m); }catch(e){} vfxApplyNotch(); };
+window.__vfxReport=function(){ return { fps:Math.round(VFX.fps), quality:VFX.mode, notch:VFX.notch, rain:(VFX.rainNear?VFX.rainNear.count+VFX.rainFar.count:0), snow:(VFX.snowPts?VFX.snowPts.count:0), shadow:(window.T3&&T3.sun)?T3.sun.shadow.mapSize.x:0, wet:Math.round(VFX.wet*100)/100, snowDepth:VFX.snowDepth }; };
+function vfxTex(kind){
+  var c=document.createElement("canvas");
+  if(kind==="streak"){ c.width=8; c.height=64; var g=c.getContext("2d"); var gr=g.createLinearGradient(0,0,0,64); gr.addColorStop(0,"rgba(190,215,235,0)"); gr.addColorStop(0.5,"rgba(200,222,242,.9)"); gr.addColorStop(1,"rgba(190,215,235,0)"); g.fillStyle=gr; g.fillRect(3,0,2,64); }
+  else if(kind==="flake"){ c.width=32; c.height=32; var g2=c.getContext("2d"); var rg=g2.createRadialGradient(16,16,0,16,16,16); rg.addColorStop(0,"rgba(255,255,255,.95)"); rg.addColorStop(0.6,"rgba(255,255,255,.55)"); rg.addColorStop(1,"rgba(255,255,255,0)"); g2.fillStyle=rg; g2.fillRect(0,0,32,32); }
+  else { c.width=64; c.height=64; var g3=c.getContext("2d"); var rg3=g3.createRadialGradient(32,32,0,32,32,32); rg3.addColorStop(0,"rgba(255,255,255,.85)"); rg3.addColorStop(0.4,"rgba(255,255,255,.28)"); rg3.addColorStop(1,"rgba(255,255,255,0)"); g3.fillStyle=rg3; g3.fillRect(0,0,64,64); }
+  var t=new THREE.CanvasTexture(c); return t;
+}
+function vfxPoints(count, area, h, tex, size, opacity, color){
+  var geo=new THREE.BufferGeometry();
+  var pos=new Float32Array(count*3), seed=new Float32Array(count);
+  for(var i=0;i<count;i++){ pos[i*3]=(Math.random()-0.5)*area; pos[i*3+1]=Math.random()*h; pos[i*3+2]=(Math.random()-0.5)*area; seed[i]=Math.random(); }
+  geo.setAttribute("position", new THREE.BufferAttribute(pos,3));
+  var mat=new THREE.PointsMaterial({ size:size, map:tex, transparent:true, opacity:opacity, color:color, depthWrite:false, sizeAttenuation:true });
+  var pts=new THREE.Points(geo, mat); pts.frustumCulled=false; pts.userData={count:count, area:area, h:h, seed:seed};
+  return pts;
+}
+function vfxEnsure(){
+  if(VFX.built||typeof THREE==="undefined"||!window.T3||!T3.scene) return VFX.built;
+  var sc=T3.scene;
+  /* sky dome: gradient canvas, redrawn toward phase colours by the tick */
+  var dc=document.createElement("canvas"); dc.width=4; dc.height=256; VFX.domeCtx=dc.getContext("2d");
+  var dtex=new THREE.CanvasTexture(dc); VFX.domeTex=dtex;
+  var dome=new THREE.Mesh(new THREE.SphereGeometry(290,24,14), new THREE.MeshBasicMaterial({ map:dtex, side:THREE.BackSide, fog:false, depthWrite:false }));
+  dome.renderOrder=-10; sc.add(dome); VFX.dome=dome;
+  /* stars */
+  VFX.stars=vfxPoints(420, 560, 200, vfxTex("glow"), 1.7, 0, 0xffffff); VFX.stars.geometry.attributes.position.array.forEach(function(v,i,a){ if(i%3===1) a[i]=60+Math.abs(v); });
+  VFX.stars.material.sizeAttenuation=false; sc.add(VFX.stars);
+  /* clouds: soft sprites drifting */
+  VFX.clouds=[]; var ctex=vfxTex("glow");
+  for(var ci=0;ci<14;ci++){ var sm=new THREE.SpriteMaterial({ map:ctex, color:0xffffff, transparent:true, opacity:0.4, depthWrite:false, fog:false });
+    var sp=new THREE.Sprite(sm); sp.position.set((Math.random()-0.5)*260, 36+Math.random()*16, (Math.random()-0.5)*260); sp.scale.set(38+Math.random()*30, 9+Math.random()*6, 1); sc.add(sp); VFX.clouds.push(sp); }
+  /* rain layers + snow */
+  VFX.rainNear=vfxPoints(900, 74, 34, vfxTex("streak"), 1.5, 0.55, 0xcfe0ee); sc.add(VFX.rainNear);
+  VFX.rainFar=vfxPoints(1400, 150, 40, vfxTex("streak"), 2.1, 0.32, 0xcfe0ee); sc.add(VFX.rainFar);
+  VFX.snowPts=vfxPoints(1100, 120, 36, vfxTex("flake"), 0.55, 0.9, 0xffffff); sc.add(VFX.snowPts);
+  /* splash rings */
+  VFX.splashes=[]; var ringGeo=new THREE.RingGeometry(0.09,0.13,12);
+  for(var si=0;si<26;si++){ var rm=new THREE.MeshBasicMaterial({ color:0xdcebf5, transparent:true, opacity:0, depthWrite:false, side:THREE.DoubleSide });
+    var ring=new THREE.Mesh(ringGeo, rm); ring.rotation.x=-Math.PI/2; ring.position.y=0.06; ring.userData.ph=Math.random(); sc.add(ring); VFX.splashes.push(ring); }
+  /* puddles */
+  VFX.puddles=[]; var pudMat=new THREE.MeshStandardMaterial({ color:0x9db8cc, roughness:0.05, metalness:0.15, transparent:true, opacity:0 });
+  for(var pi=0;pi<10;pi++){ var pud=new THREE.Mesh(new THREE.CircleGeometry(0.8+Math.random()*1.1, 16), pudMat); pud.rotation.x=-Math.PI/2; pud.position.y=0.045; pud.scale.y=0.6; sc.add(pud); VFX.puddles.push(pud); }
+  VFX.pudMat=pudMat;
+  /* ground mist sheets for fog */
+  VFX.mist=[]; for(var mi=0;mi<6;mi++){ var mm=new THREE.SpriteMaterial({ map:ctex, color:0xd6dde2, transparent:true, opacity:0, depthWrite:false });
+    var ms=new THREE.Sprite(mm); ms.position.set((Math.random()-0.5)*70, 1.1, (Math.random()-0.5)*70); ms.scale.set(34,7,1); sc.add(ms); VFX.mist.push(ms); }
+  VFX.built=true; vfxApplyNotch();
+  return true;
+}
+function vfxApplyNotch(){
+  if(!VFX.built||!window.T3) return;
+  var n=VFX.notch;
+  var setCount=function(p, frac){ if(!p) return; var c=Math.floor(p.userData.count*frac); p.geometry.setDrawRange(0,c); p.count=c; };
+  setCount(VFX.rainNear, [1,0.6,0.3][n]); setCount(VFX.rainFar, [1,0.55,0.25][n]); setCount(VFX.snowPts, [1,0.6,0.3][n]);
+  VFX.splashes.forEach(function(r,i){ r.userData.off=(n===2&&i>12)||(n===1&&i>19); });
+  var targetShadow=[2048,1024,512][n];
+  if(T3.sun&&T3.sun.shadow.mapSize.x!==targetShadow){ T3.sun.shadow.mapSize.set(targetShadow,targetShadow); if(T3.sun.shadow.map){ T3.sun.shadow.map.dispose(); T3.sun.shadow.map=null; } }
+  if(T3.renderer) T3.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, [1.5,1.15,1][n]));
+}
+function vfxFall(pts, speed, windX, dt, sway, tNow){
+  var a=pts.geometry.attributes.position.array, seed=pts.userData.seed, area=pts.userData.area, h=pts.userData.h, n=pts.userData.count;
+  var cx=T3.camPos?T3.camPos.x:0, cz=T3.camPos?T3.camPos.z:0;
+  for(var i=0;i<n;i++){
+    var y=a[i*3+1]-speed*(0.75+seed[i]*0.5)*dt;
+    var x=a[i*3]+windX*dt+(sway?Math.sin(tNow*0.9+seed[i]*17)*dt*0.7:0);
+    if(y<0){ y=h; a[i*3]=cx+(Math.random()-0.5)*area; a[i*3+2]=cz+(Math.random()-0.5)*area; }
+    a[i*3+1]=y; a[i*3]=x;
+    if(a[i*3]-cx>area/2) a[i*3]-=area; if(a[i*3]-cx<-area/2) a[i*3]+=area;
+    var z=a[i*3+2]; if(z-cz>area/2) a[i*3+2]-=area; if(z-cz<-area/2) a[i*3+2]+=area;
+  }
+  pts.geometry.attributes.position.needsUpdate=true;
+}
+var VFX_PHASE={
+  day:{ top:0x5f9fd8, hor:0xcfe4f2, sun:[20,30,10], sunI:1.5, hemi:0.8 },
+  golden:{ top:0x7a6a9a, hor:0xf2b878, sun:[30,7,6], sunI:1.38, hemi:0.6 },
+  dusk:{ top:0x2c3358, hor:0x8a6a8c, sun:[27,3,-8], sunI:0.5, hemi:0.44 },
+  night:{ top:0x050a18, hor:0x16233c, sun:[-16,24,8], sunI:0.22, hemi:0.28 }
+};
+function vfxPaintDome(topC, horC){
+  var g=VFX.domeCtx; if(!g) return;
+  var gr=g.createLinearGradient(0,0,0,256); gr.addColorStop(0,"#"+topC.getHexString()); gr.addColorStop(0.62,"#"+horC.getHexString()); gr.addColorStop(1,"#"+horC.getHexString());
+  g.fillStyle=gr; g.fillRect(0,0,4,256); VFX.domeTex.needsUpdate=true;
+}
+var _vfxLast=performance.now(), _vfxTop=new THREE.Color(0x5f9fd8), _vfxHor=new THREE.Color(0xcfe4f2);
+function vfxTick(now){
+  requestAnimationFrame(vfxTick);
+  var dt=Math.min(0.06,(now-_vfxLast)/1000||0.016); _vfxLast=now;
+  /* FPS watchdog: sustained low fps steps the notch down; headroom steps up */
+  VFX.frames++; VFX.ft+=dt;
+  if(VFX.ft>=2.5){ VFX.fps=VFX.frames/VFX.ft; VFX.frames=0; VFX.ft=0;
+    if(VFX.mode==="auto"){ if(VFX.fps<45&&VFX.notch<2){ VFX.notch++; vfxApplyNotch(); VFX.upStreak=0; } else if(VFX.fps>57&&VFX.notch>VFX.baseNotch){ if(++VFX.upStreak>=3){ VFX.notch--; vfxApplyNotch(); VFX.upStreak=0; } } else VFX.upStreak=0; }
+  }
+  if(!vfxEnsure()) return;
+  var onFloor=false; try{ onFloor=wxFloorVisible(); }catch(e){}
+  var w=null; try{ w=(typeof S!=="undefined"&&S)?wxToday():null; }catch(e){}
+  var ph="day"; try{ ph=(typeof dayPhase==="function")?dayPhase():"day"; }catch(e){}
+  var P=VFX_PHASE[ph]||VFX_PHASE.day;
+  var raining=w&&(w.state==="rain"||w.state==="storm"), snowing=w&&w.state==="snow", foggy=w&&w.state==="fog";
+  var storm=w&&w.state==="storm";
+  /* --- smooth light: lerp sun/hemi/sky toward the phase targets --- */
+  var k=1-Math.pow(0.12, dt); /* ~1s settle, no pops */
+  var darkF=storm?0.45:(raining?0.72:1);
+  var tTop=new THREE.Color(P.top).multiplyScalar(darkF), tHor=new THREE.Color(P.hor).multiplyScalar(storm?0.55:raining?0.8:1);
+  _vfxTop.lerp(tTop,k); _vfxHor.lerp(tHor,k); vfxPaintDome(_vfxTop,_vfxHor);
+  if(T3.scene.background&&T3.scene.background.lerp) T3.scene.background.lerp(tHor,k);
+  if(T3.sun){ T3.sun.position.lerp(new THREE.Vector3(P.sun[0],P.sun[1],P.sun[2]),k); T3.sun.intensity+=(P.sunI*(storm?0.7:1)-T3.sun.intensity)*k; }
+  if(T3.hemi) T3.hemi.intensity+=(P.hemi-T3.hemi.intensity)*k;
+  /* lightning: double-pulse flash that lifts the whole scene */
+  var flashEnv=0;
+  if(storm&&onFloor){ VFX.nextFlash-=dt; if(VFX.nextFlash<=0){ VFX.flashT=0; VFX.nextFlash=3+Math.random()*6; } }
+  if(VFX.flashT>=0){ VFX.flashT+=dt; var ft2=VFX.flashT; flashEnv=Math.max(0, Math.exp(-ft2*7)*1.1 + (ft2>0.14&&ft2<0.3?0.5:0)); if(ft2>0.6) VFX.flashT=-1; }
+  if(T3.hemi) T3.hemi.intensity+=flashEnv*0.9;
+  if(T3.sun) T3.sun.intensity+=flashEnv*0.7;
+  /* --- sky dressing --- */
+  var nightF=(ph==="night")?1:(ph==="dusk")?0.45:0;
+  VFX.stars.material.opacity=nightF*0.95; VFX.stars.visible=nightF>0.03;
+  VFX.clouds.forEach(function(sp,i){ sp.position.x+=dt*(0.35+ (i%3)*0.12); if(sp.position.x>150) sp.position.x=-150;
+    sp.material.opacity=(ph==="day"?0.42:ph==="golden"?0.34:ph==="dusk"?0.2:0.07)*(storm?1.7:raining?1.3:1);
+    sp.material.color.set(storm?0x5a6068:raining?0x9aa4ac:0xffffff); });
+  VFX.dome.visible=true;
+  /* --- fog: exponential while fog lasts, rooftops emerge via mist sheets --- */
+  if(T3.scene){ if(foggy&&onFloor){ if(!T3.scene.fog||!T3.scene.fog.isFogExp2) T3.scene.fog=new THREE.FogExp2(0xc3ccd2, 0.015); }
+    else if(T3.scene.fog&&T3.scene.fog.isFogExp2){ T3.scene.fog=new THREE.Fog(0xc3ccd2, 55, 190); }
+    VFX.mist.forEach(function(ms,i){ ms.material.opacity=foggy&&onFloor?0.16:0; ms.position.x+=dt*0.22; if(ms.position.x>60) ms.position.x=-60; }); }
+  /* --- precipitation --- */
+  var showRain=!!(raining&&onFloor), showSnow=!!(snowing&&onFloor);
+  VFX.rainNear.visible=showRain; VFX.rainFar.visible=showRain;
+  if(showRain){ var inten=storm?1:0.72; VFX.rainNear.material.opacity=0.55*inten; VFX.rainFar.material.opacity=0.32*inten;
+    vfxFall(VFX.rainNear, 26, -6.5, dt, false, now/1000); vfxFall(VFX.rainFar, 21, -6.5, dt, false, now/1000); }
+  VFX.snowPts.visible=showSnow;
+  if(showSnow) vfxFall(VFX.snowPts, 1.7, 0.8, dt, true, now/1000);
+  VFX.splashes.forEach(function(ring,i){ if(!showRain||ring.userData.off){ ring.material.opacity=0; return; }
+    ring.userData.ph+=dt*2.6; if(ring.userData.ph>=1){ ring.userData.ph=0; var cx=T3.camPos?T3.camPos.x:0, cz=T3.camPos?T3.camPos.z:0; ring.position.x=cx+(Math.random()-0.5)*36; ring.position.z=cz+(Math.random()-0.5)*36; }
+    var f=ring.userData.ph; ring.scale.setScalar(0.5+f*2.1); ring.material.opacity=0.4*(1-f); });
+  /* --- wet ground + puddles + snow accumulation --- */
+  VFX.wet=clamp(VFX.wet+(raining&&onFloor? dt/18 : -dt/90),0,1);
+  var dayIdx=-1; try{ dayIdx=wxTodayIdx(); }catch(e){}
+  if(dayIdx>=0&&dayIdx!==VFX.lastDay){ VFX.lastDay=dayIdx; var depth=0; try{ for(var dd=0;dd<5;dd++){ if(wxFor(S.mapObj, dayIdx-dd).state==="snow") depth++; } }catch(e){} VFX.snowDepth=depth/5; }
+  var groundMat=T3.staticMats&&T3.staticMats.ground;
+  if(T3.pocketGroup&&VFX.groundKey!==T3.pocketKey){ VFX.groundKey=T3.pocketKey; T3.pocketGroup.traverse(function(o){ if(o.isMesh&&o.geometry&&o.geometry.type==="PlaneGeometry"&&o.material&&o.material.map) VFX.groundMat=o.material; }); }
+  if(VFX.groundMat) groundMat=VFX.groundMat;
+  if(groundMat){ groundMat.roughness=1-VFX.wet*0.55; }
+  if(T3.lotMat){ T3.lotMat.roughness=1-VFX.wet*0.4; if(VFX.snowDepth>0) T3.lotMat.color.lerp(new THREE.Color(0xffffff), VFX.snowDepth*0.35); }
+  VFX.pudMat.opacity=VFX.wet*0.5; VFX.pudMat.color.copy(_vfxHor);
+  if(VFX.puddles.length&&T3.pocketKey!==VFX.pudKey){ VFX.pudKey=T3.pocketKey;
+    VFX.puddles.forEach(function(pud,i){ var smp=null; try{ smp=roadSamples(S.mapObj,1,"|pud"+i,10)[0]; }catch(e){}
+      if(smp) pud.position.set(smp.x+smp.nx*0.8, 0.045, smp.z-smp.ny*0.8); }); }
+  /* --- lamp halos + parked-car headlight pools --- */
+  var haloO=(ph==="night")?0.5:(ph==="dusk")?0.34:(raining?0.2:0);
+  if(T3.lights3d){ if(VFX.haloFor!==T3.lights3d){ VFX.haloFor=T3.lights3d;
+      T3.lights3d.forEach(function(l){ if(l.userData.halo) return; var sm2=new THREE.SpriteMaterial({ map:vfxTex("glow"), color:(T3.lampHex||0xffc36b), transparent:true, opacity:0, depthWrite:false });
+        var halo=new THREE.Sprite(sm2); halo.scale.set(1.9,1.9,1); halo.position.set(0,3.3,0.72); l.add(halo); l.userData.halo=halo; }); }
+    T3.lights3d.forEach(function(l){ if(l.userData.halo) l.userData.halo.material.opacity=haloO; }); }
+  if(T3.cars){ if(VFX.carGlowFor!==T3.cars){ VFX.carGlowFor=T3.cars;
+      T3.cars.forEach(function(car){ if(car.userData.glow) return; var sm3=new THREE.SpriteMaterial({ map:vfxTex("glow"), color:0xffe9b0, transparent:true, opacity:0, depthWrite:false });
+        var gl=new THREE.Sprite(sm3); gl.scale.set(2.4,1.1,1); gl.position.set(0,0.32,1.35); car.add(gl); car.userData.glow=gl; }); }
+    var carO=(ph==="night"||ph==="dusk")?0.4:(raining?0.22:0);
+    T3.cars.forEach(function(car){ if(car.userData.glow) car.userData.glow.material.opacity=carO; }); }
+}
+requestAnimationFrame(vfxTick);
+/* Graphics quality control — picker settings row + floor controls */
+function vfxAddControl(){
+  [[".picker-settings"],["#gameWrap .controls"]].forEach(function(sel){
+    var host=document.querySelector(sel[0]); if(!host||host.querySelector(".gfx-sel")) return;
+    var lab=document.createElement("label"); lab.style.cssText="font-weight:600;font-size:13.5px;display:flex;gap:8px;align-items:center";
+    lab.innerHTML="Graphics <select class='gfx-sel' aria-label='Graphics quality'><option value='auto'>Auto</option><option value='high'>High</option><option value='medium'>Medium</option><option value='low'>Low</option></select>";
+    var s=lab.querySelector("select"); s.value=VFX.mode; s.style.cssText="min-height:2rem;border-radius:8px;padding:4px 8px;font-weight:600";
+    s.onchange=function(){ window.__gfxSet(s.value); document.querySelectorAll(".gfx-sel").forEach(function(o){ o.value=s.value; }); };
+    host.appendChild(lab);
+  });
+}
+setInterval(function(){ try{ vfxAddControl(); }catch(e){} },1200);
 /* ---------- weather mechanics ---------- */
 function wxWalkBlocked(){
   var w=wxToday(); if(!w) return null;
