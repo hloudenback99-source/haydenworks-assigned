@@ -6355,7 +6355,17 @@ function restoreSave(sv){
 }
 /* ---------- branding ---------- */
 function applyBrand(){
-  var co=loadCompany(); if(!co) return;
+  var co=loadCompany();
+  if(!co){
+    /* ACCOUNT-SWITCH BLEED FIX (RES-0042 pass): an account with no company
+       of its own must show NO company anywhere — never the previous
+       account's. The old early return left the prior session's #coChip
+       (game header) and #coPicker (picker header) in the DOM until a full
+       reload, so a new sign-in played under the old company's name. Clear
+       every brand surface instead of returning. */
+    ["coChip","coPicker","coLetterhead"].forEach(function(id){ var el=document.getElementById(id); if(el&&el.parentNode) el.parentNode.removeChild(el); });
+    return;
+  }
   var strip=document.querySelector("#gameWrap .topstrip");
   if(strip){
     var chip=document.getElementById("coChip");
@@ -6496,7 +6506,12 @@ startMap=function(mapId, fresh){
 document.addEventListener("click",function(e){ if(e.target&&e.target.id==="btnCancelSelect") bootSaveHold=false; });
 var _boot2=bootGame;
 var creatorPrompted=false;
+var lastBootUid=null;
 bootGame=function(){
+  /* account switch: a different signed-in user gets the first-run company
+     prompt treatment again (their own company, or none) — creatorPrompted
+     must not carry across accounts */
+  var buid=userId(); if(buid!==lastBootUid){ lastBootUid=buid; creatorPrompted=false; }
   inBoot=true; bootSaveHold=true; /* the backdrop campaign this boot creates must not autosave over a real save */
   try{ _boot2(); } finally { inBoot=false; }
   addSaveChrome(); applyBrand();
@@ -7053,7 +7068,8 @@ bootGame=function(){
    the rest with the reason. Everyone in this phone is simulated. */
 function freshPhone(){
   return { opened:false, log:[], threads:{}, emails:[], pending:[], seeded:false,
-    badges:{sms:0, email:0, dm:0},
+    badges:{sms:0, email:0, dm:0, calls:0},
+    traits:{}, incoming:null,
     socio:{ followers:18, posts:[], leads:[], mapId:null, posted:0 } };
 }
 function phEnsure(){
@@ -8190,6 +8206,1025 @@ render=function(){
 wxEnsure();
 </script>
 
+<style>
+/* ---------- RES-0042 LIVE COMMS ---------- */
+.nt-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.nt-dot.online{background:#35c26e}.nt-dot.busy{background:#e0a92e}.nt-dot.offline{background:#b3372c}
+.nt-pres{margin-top:3px}
+.ph-typing{align-self:flex-start;background:rgba(255,255,255,.1);border-radius:15px;border-bottom-left-radius:4px;padding:10px 13px;display:flex;gap:4px}
+.ph-typing i{width:6px;height:6px;border-radius:50%;background:#c9d6e2;display:block;animation:ntTy 1.1s ease-in-out infinite}
+.ph-typing i:nth-child(2){animation-delay:.18s}.ph-typing i:nth-child(3){animation-delay:.36s}
+@keyframes ntTy{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-3px);opacity:1}}
+@media (prefers-reduced-motion: reduce){.ph-typing i{animation:none}}
+.ph-msg .tick{font-weight:800}
+.ph-incoming{background:#7a2e3a;border:1px solid #c05a6a;border-radius:14px;padding:11px 12px;margin:0 0 10px;color:#ffe9ec}
+.ph-incoming b{font-size:15px}
+.ph-newdot{display:inline-block;background:#b3372c;color:#fff;font-size:10px;font-weight:800;border-radius:99px;padding:0 6px;margin-left:6px;vertical-align:2px}
+.sc-wrap{border:1px solid var(--line);border-radius:12px;padding:12px 13px;margin:12px 0;background:var(--panel2)}
+.sc-wrap h3{margin:0 0 6px;font-size:17px}
+.sc-verdict{font-size:15.5px;font-weight:800}
+.sc-row{display:grid;grid-template-columns:128px 1fr 34px;gap:8px;align-items:center;font-size:12.5px;margin:5px 0}
+.sc-row .meter{height:7px}
+.sc-quote{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:6px 0;line-height:1.45}
+.sc-quote b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:2px}
+.vc-reaction{display:block;font-style:italic;color:#a85f43;margin-bottom:4px}
+.vc-mem{display:block;font-style:italic;color:#33608c;margin-bottom:4px}
+.nt-idle{font-style:italic}
+</style>
+<script>
+"use strict";
+/* ================= RES-0042: LIVE CALLS + REAL-TIME COMMS =================
+   Implements the banked research packet RES-0042 (Live Calls and Real-Time
+   Comms), in its section-3 leverage order. Sourced anchors used below:
+   · human turn gap mean ~208 ms, mode 0–200 ms; reluctant/refusal answers
+     land ~100–500 ms slower than agreements (PNAS 2009, Stivers et al.)
+   · telephone voice band 300 Hz–3.4 kHz, +4–6 dB presence at 1–2 kHz,
+     6–10 dB compression, mono, dry (telephone-effect literature)
+   · typing-indicator platform lifetimes ~5–25 s (Telegram ~5 s, Discord
+     ~10 s, Messenger ~20 s, WhatsApp ≤25 s)
+   · median in-conversation text gap ~21 s; 78% of messages <1 min; after
+     a 1-hour silence the median reply is ~6.3 min, after a day ~25.9 min
+     (Grey Mirror, 13.4M messages)
+   · no-input reprompt ~5 s, then a narrower prompt, never the same words
+     twice (voice-UX fallback ladder, Mentoor / SpeechTech)
+   · ring timeout ~30 s before a call becomes missed (RP-phone default)
+   · scorecard split — verdict separate from technique, weighted
+     categories, player's own lines quoted as evidence (Rehearsales /
+     RolePractice pattern: objection handling 20%, clarity 18%, product
+     knowledge 18%, control 15%, EQ 15%, closing 14% there)
+   GAME-TIME SCALING IS [Inference] (the report flags it as such): the
+   sourced real-world values are compressed into session-playable delays
+   that preserve the ratios and the variance — in-conversation SMS median
+   14 s real, ~38 s after a day's silence, ~75 s after a week (standing
+   in for 21 s / 6.3 min / 25.9 min), ring cycles 2.8 s (standing in for
+   the 30 s ring timeout), call turn gaps 250 ms eager / 450 ms neutral /
+   850 ms reluctant (standing in for the 208 ms human gap plus the
+   reluctance premium). Every delay is drawn from a skewed distribution
+   around the person's own median — never a constant, never uniform.
+   FENCES HELD: no deal math, prices, calibration, stat-truth rules or
+   personality-deck scoring outcomes change here. This layer changes
+   timing, presentation, memory and channel behaviour only. */
+
+/* ================= 1 · ONE PER-NPC TIMING / PERSONALITY ENGINE =================
+   ntTraits(key) is the single source of a person's timing personality:
+   the same record drives Calls, Messages, Email and SocioSocial, so a
+   person who is slow to text is slow to call back, and their hours are
+   the same hours everywhere. Traits are seeded per person (stable across
+   sessions) and stored on the person record (S.people) or, for contacts
+   with no person record (SocioSocial leads), in S.phone.traits — either
+   way they ride the save file. */
+var NT_BUSY_REASONS=["at a showing","with another client","on a job site","driving between appointments","in a closing","on another call"];
+function ntGenTraits(key){
+  var r=seededRand(seedFor("nt|"+key));
+  var lat=Math.exp((r()*2-1)*0.55); lat=clamp(lat,0.45,2.6);
+  var h0=[7,8,8,9,9,10,12][Math.floor(r()*7)];
+  var h1=h0+[8,9,10,11][Math.floor(r()*4)]; if(h1>21) h1=21;
+  return {
+    lat:Math.round(lat*100)/100,            /* reply-latency multiplier, ~1.0 median */
+    wpm:24+Math.floor(r()*29),              /* typing speed, words per minute */
+    burst:1+Math.floor(r()*3.4),            /* bubbles per thought, 1–4 */
+    receipts:r()<0.72,                      /* read receipts on for ~72% of people */
+    h0:h0, h1:h1,                           /* the hours they actually answer */
+    answerP:0.72+r()*0.24,                  /* answer probability inside their hours */
+    room:Math.floor(r()*4),                 /* far-end room tone: 0 kitchen 1 car 2 office 3 TV */
+    voiceRate:0.92+r()*0.16, voicePitch:0.85+r()*0.3
+  };
+}
+function ntTraits(key, per){
+  if(per){ if(!per.timing) per.timing=ntGenTraits(key); return per.timing; }
+  var P=(typeof phEnsure==="function")?phEnsure():null;
+  if(!P) return ntGenTraits(key);
+  if(!P.traits) P.traits={};
+  if(!P.traits[key]) P.traits[key]=ntGenTraits(key);
+  return P.traits[key];
+}
+function ntEntryTraits(e){
+  if(!e) return null;
+  if(e.person) return ntTraits(e.person.key, e.person);
+  if(e.kind==="socio"&&e.socio) return ntTraits("socio:"+e.socio.lid, null);
+  return null;
+}
+function ntNowHour(){
+  try{ if(typeof clockState!=="undefined"&&clockState.started) return Math.floor((clockState.disp%1440)/60); }catch(e){}
+  return 10;
+}
+function ntHourLabel(h){
+  var ap=h>=12?"PM":"AM", h12=h%12===0?12:h%12; return h12+" "+ap;
+}
+function ntHoursLabel(tr){ return ntHourLabel(tr.h0)+"–"+ntHourLabel(tr.h1); }
+function ntTimeStr(){
+  try{ if(typeof clockState!=="undefined"&&clockState.started){ var m=Math.floor(clockState.disp%1440); var h=Math.floor(m/60), mm=m%60; var ap=h>=12?"PM":"AM", h12=h%12===0?12:h%12; return h12+":"+("0"+mm).slice(-2)+" "+ap; } }catch(e){}
+  return "";
+}
+/* Presence — the Bury Me, My Love grammar: Online / Busy (with an
+   in-world reason) / Offline (with an honest last-seen). Deterministic
+   per person per 3-hour block, so every channel shows the same state. */
+function ntPresence(key, tr){
+  var h=ntNowHour();
+  if(h>=tr.h0&&h<tr.h1){
+    var gday=0; try{ gday=wxTodayIdx(); }catch(e){}
+    var rb=seededRand(seedFor(key+"|busy|"+gday+"|"+Math.floor(h/3)))();
+    if(rb<0.32){
+      var rr=seededRand(seedFor(key+"|bzr|"+gday+"|"+h))();
+      return { state:"busy", label:"Busy — "+NT_BUSY_REASONS[Math.floor(rr*NT_BUSY_REASONS.length)] };
+    }
+    return { state:"online", label:"Online now" };
+  }
+  return { state:"offline", label:"Offline · last seen "+(h<tr.h0?"yesterday ":"")+ntHourLabel(tr.h1) };
+}
+/* Skewed draw around a median (log-normal-ish): the anti-robot rule —
+   real timing is heavy-tailed, so delays are too. */
+function ntDraw(median, lat){
+  var u1=Math.max(0.0001,Math.random()), u2=Math.random();
+  var n=Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);
+  var v=median*(lat||1)*Math.exp(n*0.5);
+  return Math.max(median*0.3, v);
+}
+/* Reply delay in REAL milliseconds for a text channel. Sourced anchors:
+   21 s in-conversation median; ~6.3 min after an hour's silence; ~25.9
+   min after a day. [Inference] game scaling: those map to medians of
+   14 s / 24 s / 38 s / 75 s of real time here (in-conversation / after
+   an hour-scale break / after a day / after a week), busy multiplies
+   ×3, and anything past ~2 minutes falls back to the day-based pending
+   job (the fast-forward affordance — Advance 7 Days, the clock's 3× —
+   means a wait never hard-gates play; Lifeline's lesson). Silence is
+   measured in game days from the person's last contact, plus the
+   thread's own idle time for the hour-scale tier. */
+function ntReplyDelayMs(tr, gapDays, presenceState, idleSec){
+  var median=14;                                   /* in-conversation */
+  if(gapDays>=7) median=75;                        /* after a week of silence */
+  else if(gapDays>=1) median=38;                   /* after a day of silence */
+  else if(idleSec!=null&&idleSec>=240) median=24;  /* after an hour-scale break in the thread */
+  var secs=ntDraw(median, tr.lat);
+  if(presenceState==="busy") secs*=3;
+  if(secs>120) return 0;                           /* 0 = stay day-based */
+  return Math.round(secs*1000);
+}
+/* typing duration from message length and the person's own typing
+   speed; platform indicator lifetimes run ~5–25 s (Telegram ~5 s …
+   WhatsApp ≤25 s), so the dots live inside that same 5–25 s band */
+function ntTypingMs(textLen, tr){
+  var charsPerSec=(tr.wpm*5)/60;
+  return Math.round(clamp((textLen||40)/charsPerSec, 5, 25)*1000);
+}
+
+/* ================= 3 · PHONE AUDIO (Web Audio) =================
+   The chain every generated call sound runs through, built exactly to
+   the sourced telephone recipe: high-pass 300 Hz + low-pass 3.4 kHz
+   (two cascaded biquads each ≈ 24 dB/octave), +5 dB presence peak at
+   1.5 kHz, dynamics compression tuned for ~6–10 dB of gain reduction on
+   peaks, light saturation after filtering, mono and dry. HONEST LIMIT:
+   the browser's speechSynthesis voice cannot be routed through Web
+   Audio (no capture API exists), so the NPC voice itself is shaped by
+   per-person rate/pitch and sits on the far-end room tone this chain
+   generates; ringback, DTMF, busy signal, chimes and clicks all run
+   through the chain itself. Nothing is created before the player's
+   first pointer interaction, and the game's mute governs the bus. */
+var PA={ ctx:null, master:null, busIn:null, room:null, roomGain:null };
+function paInit(){
+  if(PA.ctx) return;
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    var ctx=new AC(); PA.ctx=ctx;
+    var master=ctx.createGain(); master.gain.value=(typeof vcMuted!=="undefined"&&vcMuted)?0:0.9;
+    master.connect(ctx.destination); PA.master=master;
+    var inp=ctx.createGain();
+    var hp1=ctx.createBiquadFilter(); hp1.type="highpass"; hp1.frequency.value=300; hp1.Q.value=0.7;
+    var hp2=ctx.createBiquadFilter(); hp2.type="highpass"; hp2.frequency.value=300; hp2.Q.value=0.7;
+    var lp1=ctx.createBiquadFilter(); lp1.type="lowpass"; lp1.frequency.value=3400; lp1.Q.value=0.7;
+    var lp2=ctx.createBiquadFilter(); lp2.type="lowpass"; lp2.frequency.value=3400; lp2.Q.value=0.7;
+    var peak=ctx.createBiquadFilter(); peak.type="peaking"; peak.frequency.value=1500; peak.Q.value=0.9; peak.gain.value=5;
+    var comp=ctx.createDynamicsCompressor(); comp.threshold.value=-20; comp.knee.value=18; comp.ratio.value=5; comp.attack.value=0.003; comp.release.value=0.24;
+    var shaper=ctx.createWaveShaper(); var curve=new Float32Array(256);
+    for(var i=0;i<256;i++){ var x=i/128-1; curve[i]=Math.tanh(x*1.6); }
+    shaper.curve=curve;
+    inp.connect(hp1); hp1.connect(hp2); hp2.connect(lp1); lp1.connect(lp2); lp2.connect(peak); peak.connect(comp); comp.connect(shaper); shaper.connect(master);
+    PA.busIn=inp;
+  }catch(e){ PA.ctx=null; }
+}
+document.addEventListener("pointerdown", function(){ paInit(); if(PA.ctx&&PA.ctx.state==="suspended") PA.ctx.resume(); }, true);
+function paTone(f1, f2, durMs, vol, when){
+  if(!PA.ctx||!PA.busIn) return;
+  try{
+    var ctx=PA.ctx, t0=ctx.currentTime+(when||0);
+    var g=ctx.createGain(); g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(vol||0.12, t0+0.012);
+    g.gain.setValueAtTime(vol||0.12, t0+durMs/1000-0.02);
+    g.gain.linearRampToValueAtTime(0, t0+durMs/1000);
+    g.connect(PA.busIn);
+    [f1,f2].forEach(function(f){ if(!f) return; var o=ctx.createOscillator(); o.type="sine"; o.frequency.value=f; o.connect(g); o.start(t0); o.stop(t0+durMs/1000+0.03); });
+  }catch(e){}
+}
+var PA_DTMF={"1":[697,1209],"2":[697,1336],"3":[697,1477],"4":[770,1209],"5":[770,1336],"6":[770,1477],"7":[852,1209],"8":[852,1336],"9":[852,1477],"0":[941,1336]};
+function paDialNumber(numStr){
+  if(!PA.ctx) return;
+  var digits=(numStr||"5550142").replace(/\D/g,"").slice(-7)||"5550142";
+  for(var i=0;i<digits.length;i++){ var pr=PA_DTMF[digits[i]]; if(pr) paTone(pr[0], pr[1], 85, 0.07, i*0.11); }
+}
+function paRingOnce(){ paTone(440, 480, 1500, 0.055, 0); }        /* US ringback: 440+480 Hz */
+function paBusy(){ for(var i=0;i<4;i++) paTone(480, 620, 220, 0.06, i*0.44); }  /* busy: 480+620 Hz, fast cadence */
+function paEndClick(){ paTone(180, 0, 70, 0.16, 0); paTone(1200, 0, 30, 0.05, 0.02); } /* line click + drop */
+function paChime(){ paTone(880, 0, 260, 0.07, 0); paTone(1174, 0, 380, 0.07, 0.3); }   /* incoming callback */
+function paRoomStart(roomKind){
+  paRoomStop();
+  if(!PA.ctx||!PA.busIn) return;
+  try{
+    var ctx=PA.ctx;
+    var len=2*ctx.sampleRate, buf=ctx.createBuffer(1, len, ctx.sampleRate), d=buf.getChannelData(0), last=0;
+    for(var i=0;i<len;i++){ var w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*3.2; }  /* brown-ish noise */
+    var src=ctx.createBufferSource(); src.buffer=buf; src.loop=true;
+    var f=ctx.createBiquadFilter(); f.type="lowpass";
+    var g=ctx.createGain();
+    if(roomKind===1){ f.frequency.value=220; g.gain.value=0.05; }        /* car: low road rumble */
+    else if(roomKind===2){ f.frequency.value=500; g.gain.value=0.018; }  /* office: quiet HVAC */
+    else if(roomKind===3){ f.type="bandpass"; f.frequency.value=420; f.Q.value=0.6; g.gain.value=0.03; } /* TV murmur in the next room */
+    else { f.frequency.value=850; g.gain.value=0.026; }                  /* kitchen: brighter room */
+    src.connect(f); f.connect(g); g.connect(PA.busIn); src.start();
+    PA.room=src; PA.roomGain=g;
+  }catch(e){}
+}
+function paRoomStop(){ try{ if(PA.room){ PA.room.stop(); } }catch(e){} PA.room=null; PA.roomGain=null; }
+
+/* ================= 6 · FACT MEMORY (Firewatch blackboard) =================
+   Facts live on the person record (S.people[key].facts) and ride the
+   save. They are never shown to the player as a list — they surface in
+   dialogue. When several facts could apply, the MOST SPECIFIC wins
+   (promise > caught claim > straight dealing > silence), per the
+   Firewatch rule of sorting candidate responses by requirement count. */
+function ntFact(per, kind, text){
+  if(!per) return;
+  if(!per.facts) per.facts=[];
+  if(per.facts.some(function(f){ return f.text===text; })) return;
+  per.facts.push({ kind:kind, text:text, day:(typeof S!=="undefined"&&S)?S.day:0, used:false });
+  if(per.facts.length>12) per.facts.shift();
+}
+function ntMemLine(per){
+  if(!per||!per.facts||!per.facts.length) return "";
+  var unused=per.facts.filter(function(f){ return !f.used; });
+  if(!unused.length) return "";
+  var rank={ promise:4, claim:3, npc:2, gap:1 };
+  unused.sort(function(a,b){ return (rank[b.kind]||0)-(rank[a.kind]||0); });
+  var f=unused[0]; f.used=true;
+  if(f.kind==="promise") return "Before anything — last time, "+f.text.charAt(0).toLowerCase()+f.text.slice(1)+" I wrote it down. Still true?";
+  if(f.kind==="claim") return "Last time we talked, "+f.text.charAt(0).toLowerCase()+f.text.slice(1)+" I haven't forgotten that. So — straight answers today.";
+  if(f.kind==="npc") return "You were straight with me last time. That's why I picked up.";
+  return "Haven't heard from you in a while. Thought you'd moved on — but go ahead.";
+}
+var NT_GAP_LINES=[
+  "Haven't heard from you in over a week — figured you'd ghosted.",
+  "Well, look who it is. Been a while since that last message.",
+  "You went quiet on me there. Everything alright on your end?"
+];
+var NT_PROMISE_LINES=[
+  "Still waiting on that number you mentioned, by the way.",
+  "You said you'd send a specific next step — I'm still looking at an empty inbox on that one.",
+  "Not rushing you. Just noting the promise from before is still open."
+];
+
+/* ================= 2 · FULL CALL-STATE MACHINE =================
+   dialing (DTMF) → ringback (variable rings) → answered / no-answer /
+   busy / declined. Outcomes are decided by the person's timing traits,
+   presence and hours — the same engine as every other channel.
+   No-answer, busy and declined all leave residue: a call-log entry, and
+   usually a callback or a follow-up text later. Ring cycle 2.8 s real
+   stands in for the sourced ~30 s ring timeout [Inference scaling]. */
+var ntRingSeq=0;
+function ntLogCall(entry){
+  var P=phEnsure(); if(!P) return;
+  P.log.unshift(entry);
+  if(P.log.length>20) P.log.pop();
+}
+function ntScheduleCallback(propId, why){
+  var P=phEnsure(); if(!P) return;
+  var delay=30000+Math.random()*45000;   /* later the same day, game-scaled */
+  P.pending.push({ kind:"callback", propId:propId, why:why, due:S.day+365, day0:S.day, rt:{ at:Date.now()+delay } });
+}
+function ntScheduleTextIn(contactKey, text){
+  var P=phEnsure(); if(!P) return;
+  var delay=20000+Math.random()*40000;
+  P.pending.push({ kind:"sms-in", key:contactKey, text:text, due:S.day+365, day0:S.day, rt:{ at:Date.now()+delay } });
+}
+function ntContactKeyForProp(propId){
+  var list=phContacts();
+  for(var i=0;i<list.length;i++){ if(list[i].propId===propId&&(list[i].kind==="seller"||list[i].kind==="agent"||list[i].kind==="broker")) return list[i].key; }
+  return null;
+}
+var _ntPhStartCall=phStartCall;
+phStartCall=function(propId){
+  var p=prop(propId); if(!p) return;
+  var per=gatePerson(p);
+  var tr=ntTraits(per.key, per);
+  var pres=ntPresence(per.key, tr);
+  var seq=++ntRingSeq;
+  phRing={ propId:propId, name:per.name, role:per.role, addr:p.addr, state:"dialing", rings:0, seq:seq };
+  phUI.app="ringing"; phRender();
+  paInit(); if(PA.ctx&&PA.ctx.state==="suspended") PA.ctx.resume();
+  paDialNumber("5550"+String(100+(propId*37)%900));
+  /* decide the outcome up front, from the same traits the text channels use */
+  var outcome, answerAfter=1+Math.floor(Math.random()*3);
+  if(pres.state==="offline") outcome="noanswer";
+  else if(pres.state==="busy") outcome=(Math.random()<0.5)?"busy":((Math.random()<tr.answerP)?"answered":"noanswer");
+  else if(per.patience<28&&Math.random()<0.25) outcome="declined";
+  else outcome=(Math.random()<tr.answerP)?"answered":"noanswer";
+  var step=function(){
+    if(!phRing||phRing.seq!==seq) return;
+    if(phRing.state==="dialing"){
+      phRing.state="ringing"; phRing.rings=1; paRingOnce(); phRender();
+      phRing.timer=setTimeout(step, 2800); return;
+    }
+    if(phRing.state==="ringing"){
+      if(outcome==="answered"&&phRing.rings>=answerAfter){
+        var id=phRing.propId; phRing=null; paEndClick();
+        phClose(); startVoiceCall(id); return;
+      }
+      if(outcome==="busy"&&phRing.rings>=1){
+        phRing.state="busy"; paBusy(); phRender();
+        phRing.timer=setTimeout(function(){ ntFinishRing(seq, "busy"); }, 1900); return;
+      }
+      if(outcome==="declined"&&phRing.rings>=2){ ntFinishRing(seq, "declined"); return; }
+      if(phRing.rings>=4){ ntFinishRing(seq, "noanswer"); return; }
+      phRing.rings++; paRingOnce(); phRender();
+      phRing.timer=setTimeout(step, 2800); return;
+    }
+  };
+  phRing.timer=setTimeout(step, 800);
+};
+function ntFinishRing(seq, outcome){
+  if(!phRing||phRing.seq!==seq) return;
+  var propId=phRing.propId, per=gatePerson(prop(propId));
+  phRing=null; paEndClick();
+  var ck=ntContactKeyForProp(propId);
+  if(outcome==="noanswer"){
+    ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"missed-out", outcome:"No answer — your missed call is on their phone now" });
+    ntNotify("📞 No answer — "+per.name, "They didn't pick up. The missed call is in the log; people usually call back a number they recognise.");
+    if(Math.random()<0.65) ntScheduleCallback(propId, "missed");
+    else if(ck) ntScheduleTextIn(ck, "Saw your missed call — what's this about?");
+  } else if(outcome==="busy"){
+    ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"busy", outcome:"Busy signal — they were on another call" });
+    ntNotify("📞 Busy — "+per.name, "Line was busy. They tend to ring back when they clear — watch the phone.");
+    if(Math.random()<0.8) ntScheduleCallback(propId, "busy");
+  } else if(outcome==="declined"){
+    ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"declined", outcome:"Declined — they saw it ring and let it go" });
+    ntNotify("📞 Declined — "+per.name, "They let it ring out on purpose. A text lands softer than a second call right now.");
+    if(ck&&Math.random()<0.5) ntScheduleTextIn(ck, "Saw you called. Not a good time — text me instead.");
+  }
+  phUI.app="calls"; phRender();
+  if(typeof render==="function") render();
+}
+var _ntPhRenderRinging=phRenderRinging;
+phRenderRinging=function(scr){
+  if(!phRing){ scr.innerHTML=phStatusBar()+phHead("Calls"); return; }
+  var per=null, tr=null, pres=null;
+  try{ var pp=prop(phRing.propId); if(pp){ per=gatePerson(pp); tr=ntTraits(per.key, per); pres=ntPresence(per.key, tr); } }catch(e){}
+  var stateLine= phRing.state==="dialing" ? "Dialing…"
+    : phRing.state==="busy" ? "Busy — on another call"
+    : "Ringing… ("+phRing.rings+")";
+  scr.innerHTML=phStatusBar()
+    +"<div class='ph-ring'>"+phAvatar(phRing.name,84)+"<div style='font-size:19px;font-weight:800'>"+phRing.name+"</div>"
+    +"<div class='ph-sub'>"+phRing.role+" · "+phRing.addr+"</div>"
+    +"<div style='margin:14px 0;font-size:15px;color:#c9d6e2'>"+stateLine+"</div>"
+    +(pres? "<div class='ph-sub' style='margin-bottom:10px'><span class='nt-dot "+pres.state+"'></span>"+pres.label+"</div>":"")
+    +"<button class='ph-btn' id='phEndRing' style='background:#b3372c;padding:10px 22px'>End call</button>"
+    +"<p class='ph-honest'>Simulated call. Nobody real is on the other end.</p></div>";
+  var b=document.getElementById("phEndRing");
+  if(b) b.onclick=function(){
+    if(phRing&&phRing.timer) clearTimeout(phRing.timer);
+    if(phRing){ ntLogCall({ day:S.day, name:phRing.name, addr:phRing.addr, type:"cancelled", outcome:"You hung up before they answered" }); }
+    phRing=null; paEndClick(); phUI.app="calls"; phRender();
+  };
+};
+/* call log: score cards (existing shape) + state-machine residue entries */
+var _ntPhLogHTML=phLogHTML;
+phLogHTML=function(){
+  var P=phEnsure(); if(!P||!P.log.length) return "<p class='ph-empty'>No calls yet. Your first call's score card will live here.</p>";
+  var icons={ "missed-out":"📞 Missed call — no answer", "busy":"📵 Busy signal", "declined":"🚫 Declined", "cancelled":"↩️ Cancelled before answer", "callback-missed":"📲 They called back — you missed it", "callback-declined":"📲 Callback declined" };
+  return P.log.slice(0,10).map(function(l){
+    if(l.type){
+      return "<div class='ph-card'><b class='nm'>"+l.name+"</b> <span class='ph-sub'>· "+l.addr+" · Day "+l.day+"</span><div class='ph-sub'>"+(icons[l.type]||l.type)+"</div><div class='ph-sub'>"+l.outcome+"</div></div>";
+    }
+    return "<div class='ph-card'><b class='nm'>"+l.name+"</b> <span class='ph-sub'>· "+l.addr+" · Day "+l.day+"</span><div class='ph-sub'>"+l.personality+" · "+l.outcome+"</div>"
+      +(l.tech!=null? "<div class='ph-sub'>Verdict: <b>"+l.verdict+"</b> · Technique <b>"+l.tech+"/100</b> (scored separately — a lost deal can still be a well-run call)</div>" : "<div class='ph-sub'>Rapport "+(l.rap>=0?"+":"")+l.rap+" · Patience "+(l.pat>=0?"+":"")+l.pat+"</div>")
+      +"</div>";
+  }).join("");
+};
+/* incoming callback: fires from the pending job, rings the phone */
+function ntFireCallback(job){
+  var P=phEnsure(); if(!P) return;
+  var p=prop(job.propId); if(!p) return;
+  var per=gatePerson(p);
+  P.incoming={ propId:job.propId, name:per.name, role:per.role, addr:p.addr, at:Date.now() };
+  P.badges.calls=1;
+  paChime();
+  ntNotify("📲 Callback — "+per.name+" is calling you back", "They returned your call. Open the Phone to answer — it rings for a short while, then it's a missed call in the log.", true);
+  if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
+  if(typeof render==="function") render();
+}
+function ntAnswerIncoming(){
+  var P=phEnsure(); if(!P||!P.incoming) return;
+  var id=P.incoming.propId; P.incoming=null; P.badges.calls=0;
+  phClose(); startVoiceCall(id);
+}
+function ntDeclineIncoming(){
+  var P=phEnsure(); if(!P||!P.incoming) return;
+  ntLogCall({ day:S.day, name:P.incoming.name, addr:P.incoming.addr, type:"callback-declined", outcome:"They called back and you let it go" });
+  P.incoming=null; P.badges.calls=0; phRender();
+  if(typeof render==="function") render();
+}
+
+/* ================= 8 · NOTIFICATION DISCIPLINE =================
+   A badge is a promise: it counts content the player has not viewed,
+   and it clears the moment that content is viewed. phSyncBadges
+   recomputes every badge from the underlying unread state — nothing
+   increments a counter by hand any more, so a badge can never drift
+   from the truth (the old defect: the phone badge survived reading the
+   emails, because the counter was only zeroed from the app grid).
+   Rapid events batch into ONE ping; already-seen items never re-ping. */
+function phSyncBadges(){
+  var P=phEnsure(); if(!P) return;
+  if(!P.badges) P.badges={ sms:0, email:0, dm:0, calls:0 };
+  P.badges.email=P.emails.filter(function(e){ return e.unread; }).length;
+  var sms=0, dm=0;
+  Object.keys(P.threads).forEach(function(k){
+    var t=P.threads[k];
+    var un=t.msgs.some(function(m){ return m.from==="them"&&m.unread; });
+    if(!un) return;
+    if(k.indexOf("socio:")===0) dm++; else sms++;
+  });
+  /* a SocioSocial lead who reached out after a post is a DM ping until
+     their thread exists and has been opened */
+  P.socio.leads.forEach(function(l){
+    if(l.converted) return;
+    if(l.lid.indexOf("soc-x-")===0&&!P.threads["socio:"+l.lid]) dm++;
+  });
+  P.badges.sms=sms; P.badges.dm=dm;
+  if(P.incoming) P.badges.calls=1; else if(P.badges.calls==null) P.badges.calls=0;
+}
+var _ntPhBadgeTotal=phBadgeTotal;
+phBadgeTotal=function(){
+  var P=phEnsure(); if(!P) return 0;
+  phSyncBadges();
+  return (P.badges.sms||0)+(P.badges.email||0)+(P.badges.dm||0)+(P.badges.calls||0);
+};
+/* batched pings: events inside a short window merge into one card */
+var NTQ={ items:[], timer:null };
+function ntNotify(title, body, immediate){
+  if(immediate){ try{ pushLesson("", title, body); }catch(e){} return; }
+  NTQ.items.push({ title:title, body:body });
+  if(NTQ.timer) return;
+  NTQ.timer=setTimeout(function(){
+    NTQ.timer=null;
+    var items=NTQ.items.splice(0);
+    if(!items.length) return;
+    try{
+      if(items.length===1) pushLesson("", items[0].title, items[0].body);
+      else pushLesson("", "Phone — "+items.length+" updates", items.map(function(i){ return i.title; }).join(" · "));
+    }catch(e){}
+    if(typeof renderNotify==="function") renderNotify();
+  }, 3500);
+}
+/* presence + hours on every contact card, from the one engine */
+var _ntPhEntryCard=phEntryCard;
+phEntryCard=function(e){
+  var h=_ntPhEntryCard(e);
+  var tr=ntEntryTraits(e);
+  if(tr){
+    var key=e.person?e.person.key:("socio:"+(e.socio?e.socio.lid:""));
+    var pres=ntPresence(key, tr);
+    var line="<div class='ph-sub nt-pres'><span class='nt-dot "+pres.state+"'></span>"+pres.label+" · Usually answers "+ntHoursLabel(tr)
+      +(tr.receipts?"":" · Read receipts off")+"</div>";
+    h=h.replace("<div class='ph-chips'>", line+"<div class='ph-chips'>");
+  }
+  var P=phEnsure();
+  if(P&&e.propId){
+    var miss=P.log.filter(function(l){ return l.type&&l.name===e.name; })[0];
+    if(miss) h=h.replace("<div class='ph-chips'>", "<div class='ph-sub'>Last call: "+miss.outcome+" (Day "+miss.day+")</div><div class='ph-chips'>");
+    if(P.incoming&&P.incoming.propId===e.propId)
+      h=h.replace("<div class='ph-acts'>", "<div class='ph-sub' style='color:#ff9db0;font-weight:700'>📲 Calling you back right now — answer from the Phone home screen or Calls.</div><div class='ph-acts'>");
+  }
+  return h;
+};
+/* phone render hook: sync badges from content truth, and surface an
+   incoming callback as a banner on the home screen */
+var _ntPhRender=phRender;
+phRender=function(){
+  _ntPhRender();
+  var P=phEnsure(); if(!P) return;
+  phSyncBadges();
+  var scr=document.getElementById("phoneScreen"); if(!scr) return;
+  var b=phBadgeTotal();
+  /* the home tiles were drawn before the sync — refresh their badges in place */
+  scr.querySelectorAll("[data-app]").forEach(function(tile){
+    var app=tile.dataset.app, n= app==="sms"?P.badges.sms : app==="email"?P.badges.email : app==="socio"?P.badges.dm : app==="calls"?(P.badges.calls||0) : 0;
+    var old=tile.querySelector(".ph-badge");
+    if(n>0){ if(!old){ var s=document.createElement("span"); s.className="ph-badge"; tile.appendChild(s); old=s; } old.textContent=n; }
+    else if(old) old.remove();
+  });
+  if(P.incoming&&phUI.app==="home"){
+    var apps=scr.querySelector(".ph-apps");
+    if(apps){
+      var div=document.createElement("div"); div.className="ph-incoming";
+      div.innerHTML="<b>📲 Incoming call — "+P.incoming.name+"</b><div style='font-size:12.5px;opacity:.9'>"+P.incoming.role+" · "+P.incoming.addr+" · returning your call</div>"
+        +"<div style='display:flex;gap:6px;margin-top:8px'><button class='ph-btn' id='ntAns' style='background:#0e6e5c'>Answer</button><button class='ph-btn' id='ntDec' style='background:rgba(255,255,255,.15)'>Decline</button></div>";
+      apps.parentNode.insertBefore(div, apps);
+      document.getElementById("ntAns").onclick=ntAnswerIncoming;
+      document.getElementById("ntDec").onclick=ntDeclineIncoming;
+    }
+  }
+};
+
+/* ================= 4 · TYPING / TICKS / PRESENCE CHOREOGRAPHY =================
+   Sending a text no longer waits a full game day when the person is
+   around: the pending job gets a real-time appointment drawn from the
+   person's own latency distribution, with the day-based job as the
+   fallback (fast-forward still resolves everything). Typing dots show
+   only while the person is present, sized to the message being
+   composed, and sometimes abort and restart — people delete drafts.
+   Sent → delivered → read ticks are per person; receipts-off people
+   honestly stop at delivered. */
+var NT={ typing:{}, speakTok:0, speakTimer:null, pendingGap:0, speaking:false, speakStart:0, speakEstMs:0, follow:[], lastPosted:0 };
+function ntPersonForKey(contactKey){
+  var list=phContacts();
+  for(var i=0;i<list.length;i++){ if(list[i].key===contactKey) return list[i]; }
+  return null;
+}
+function ntMarkDelivered(msg, tr){
+  setTimeout(function(){
+    if(msg.st==="sent"){ msg.st="delivered"; if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender(); }
+  }, 1200+Math.random()*1800);
+}
+var _ntPhSendSms=phSendSms;
+phSendSms=function(key, optIdx){
+  var entry=ntPersonForKey(key);
+  var per=entry?entry.person:null;
+  var gapDays=0;
+  if(per){ gapDays=S.day-(per.lastDay!=null?per.lastDay:S.day); }
+  _ntPhSendSms(key, optIdx);
+  var P=phEnsure(), t=phThread(key);
+  var idleSec=t.lastAct? (Date.now()-t.lastAct)/1000 : 0;
+  t.lastAct=Date.now();
+  var mine=t.msgs[t.msgs.length-1];
+  if(mine&&mine.from==="me"){
+    mine.st="sent";
+    var tr=per?ntTraits(per.key, per):ntGenTraits(key);
+    var pres=per?ntPresence(per.key, tr):{ state:"online" };
+    if(pres.state!=="offline") ntMarkDelivered(mine, tr);
+    /* fact memory: a coax text is a written promise */
+    if(per&&SMS_OPTS[optIdx]&&SMS_OPTS[optIdx].tag==="coax") ntFact(per, "promise", "You promised a specific next step with a real number in it, by text.");
+    if(per){ per.pendingGap=gapDays; per.lastDay=S.day; }
+    /* real-time appointment for the reply */
+    var job=null;
+    for(var i=P.pending.length-1;i>=0;i--){ if(P.pending[i].kind==="sms"&&P.pending[i].key===key){ job=P.pending[i]; break; } }
+    if(job&&pres.state!=="offline"){
+      var ms=ntReplyDelayMs(tr, gapDays, pres.state, idleSec);
+      if(ms>0){
+        job.rt={ at:Date.now()+ms, typeDur:ntTypingMs(46, tr), abort:(Math.random()<0.15) };
+        job.gap=gapDays; job.ntKey=key;
+      }
+    } else if(job){ job.gap=gapDays; job.ntKey=key; }
+  }
+  phSyncBadges();
+};
+var _ntPhSendDm=phSendDm;
+phSendDm=function(key, optIdx){
+  _ntPhSendDm(key, optIdx);
+  var P=phEnsure(); if(!P) return;
+  var t=P.threads[key];
+  if(t){ var mine=t.msgs[t.msgs.length-1]; if(mine&&mine.from==="me") mine.st="sent"; }
+  var tr=ntTraits(key, null);
+  var job=null;
+  for(var i=P.pending.length-1;i>=0;i--){ if(P.pending[i].kind==="dm"&&P.pending[i].key===key){ job=P.pending[i]; break; } }
+  if(job){
+    /* the original DM path fires phDeliver after ~1.2 s — park the job
+       beyond the day filter and let the timing engine drive it instead */
+    job.due=S.day+1;
+    var ms=ntReplyDelayMs(tr, 0, "online");
+    if(ms>0) job.rt={ at:Date.now()+ms, typeDur:ntTypingMs(52, tr), abort:(Math.random()<0.15) };
+    if(t){ var m2=t.msgs[t.msgs.length-1]; if(m2&&m2.from==="me") ntMarkDelivered(m2, tr); }
+  }
+};
+var _ntPhSendEmail=phSendEmail;
+phSendEmail=function(em, optIdx){
+  _ntPhSendEmail(em, optIdx);
+  if(em&&em.contactKey){
+    var entry=ntPersonForKey(em.contactKey);
+    if(entry&&entry.person) entry.person.lastDay=S.day;
+  }
+};
+/* thread views: mark what's viewed as viewed (badges clear), show
+   presence in the header, ticks under my bubbles, typing dots while
+   the other side composes */
+function ntThreadChrome(key, name){
+  var scr=document.getElementById("phoneScreen"); if(!scr) return;
+  var entry=ntPersonForKey(key);
+  var tr=entry?ntEntryTraits(entry):(key&&key.indexOf("socio:")===0?ntTraits(key, null):null);
+  var head=scr.querySelector(".ph-head");
+  if(head&&tr){
+    var pkey=entry&&entry.person?entry.person.key:key;
+    var pres=ntPresence(pkey, tr);
+    var div=document.createElement("div"); div.className="ph-sub nt-pres"; div.style.margin="0 0 4px";
+    div.innerHTML="<span class='nt-dot "+pres.state+"'></span>"+pres.label+" · Usually answers "+ntHoursLabel(tr)+(tr.receipts?"":" · Read receipts off");
+    head.insertAdjacentElement("afterend", div);
+  }
+  /* ticks under my bubbles, in order */
+  var P=phEnsure(); if(!P||!P.threads[key]) return;
+  var t=P.threads[key];
+  var mine=t.msgs.filter(function(m){ return m.from==="me"; });
+  var bubbles=scr.querySelectorAll(".ph-msg.me");
+  bubbles.forEach(function(b, i){
+    var m=mine[i]; if(!m) return;
+    var wh=b.querySelector(".wh"); if(!wh) return;
+    var label= m.st==="read" ? " · <span class='tick'>✓✓ Read "+(m.readAt||"")+"</span>"
+      : m.st==="delivered" ? " · <span class='tick'>✓✓ Delivered</span>"
+      : " · <span class='tick'>✓ Sent</span>";
+    if(wh.innerHTML.indexOf("tick")<0) wh.innerHTML+=label;
+  });
+  if(NT.typing[key]){
+    var th=scr.querySelector(".ph-thread");
+    if(th){ var d=document.createElement("div"); d.className="ph-typing"; d.setAttribute("aria-label", name+" is typing"); d.innerHTML="<i></i><i></i><i></i>"; th.appendChild(d); th.scrollTop=th.scrollHeight; }
+  }
+}
+var _ntPhRenderSmsThread=phRenderSmsThread;
+phRenderSmsThread=function(scr){
+  _ntPhRenderSmsThread(scr);
+  var key=phUI.key; if(!key) return;
+  var P=phEnsure(); var t=P.threads[key];
+  if(t) t.msgs.forEach(function(m){ if(m.from==="them") m.unread=false; });
+  ntThreadChrome(key, t?t.name:"");
+  phSyncBadges();
+};
+var _ntPhRenderDmThreadRef=null;
+var _ntPhRenderEmailThread=phRenderEmailThread;
+phRenderEmailThread=function(scr){
+  _ntPhRenderEmailThread(scr);
+  var P=phEnsure(); if(!P) return;
+  var em=P.emails.filter(function(x){ return x.id===phUI.emailId; })[0];
+  if(em){
+    em.unread=false;   /* viewing the thread IS reading the email — badge clears here */
+    if(em.contactKey){
+      var entry=ntPersonForKey(em.contactKey);
+      if(entry){
+        var tr=ntEntryTraits(entry);
+        if(tr){
+          var head=scr.querySelector(".ph-head");
+          if(head){ var pres=ntPresence(entry.person?entry.person.key:em.contactKey, tr);
+            var div=document.createElement("div"); div.className="ph-sub nt-pres"; div.style.margin="0 0 4px";
+            div.innerHTML="<span class='nt-dot "+pres.state+"'></span>"+pres.label+" · Email still runs a day or two — that's the channel, not the person";
+            head.insertAdjacentElement("afterend", div); }
+        }
+      }
+    }
+  }
+  phSyncBadges();
+};
+/* delivery post-processing: whatever phDeliver just landed gets its
+   unread flags, read ticks, burst splitting and fact-memory lines */
+var _ntPhDeliver=phDeliver;
+phDeliver=function(){
+  var P=phEnsure(); if(!P){ _ntPhDeliver(); return; }
+  var before={};
+  Object.keys(P.threads).forEach(function(k){ before[k]=P.threads[k].msgs.length; });
+  var emBefore={};
+  P.emails.forEach(function(e){ emBefore[e.id]=e.msgs.length; });
+  _ntPhDeliver();
+  var changed=false;
+  Object.keys(P.threads).forEach(function(k){
+    var t=P.threads[k], grew=t.msgs.length-(before[k]||0);
+    if(grew<=0) return;
+    changed=true;
+    var viewing=(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="smsThread"&&phUI.key===k);
+    var entry=ntPersonForKey(k);
+    var per=entry?entry.person:null;
+    var tr=entry?ntEntryTraits(entry):(k.indexOf("socio:")===0?ntTraits(k, null):null);
+    /* burst splitting: a long thought from a bursty texter lands as
+       two bubbles, the way people actually split texts */
+    var fresh=t.msgs.slice(before[k]||0);
+    fresh.forEach(function(m){
+      if(m.from!=="them") return;
+      m.unread=!viewing;
+      if(tr&&tr.burst>=2&&m.text.length>95&&!m.split){
+        var cut=m.text.indexOf(". ", 40);
+        if(cut>0&&cut<m.text.length-10){
+          var second={ from:"them", text:m.text.slice(cut+2), day:m.day, unread:!viewing };
+          m.text=m.text.slice(0, cut+1); m.split=true;
+          t.msgs.splice(t.msgs.indexOf(m)+1, 0, second);
+        }
+      }
+    });
+    /* my messages: delivered → read when they reply (receipts permitting) */
+    t.msgs.forEach(function(m){
+      if(m.from!=="me") return;
+      if(m.st==="sent") m.st="delivered";
+      if(tr&&tr.receipts&&m.st!=="read"){ m.st="read"; m.readAt=ntTimeStr(); }
+    });
+    /* fact memory surfaces in the thread: a long silence acknowledged,
+       or an open promise referenced — once each, most specific first */
+    if(per&&k.indexOf("socio:")!==0){
+      var jobGap=0;
+      if(per.lastGapAck==null||per.lastGapAck<S.day-6) jobGap=(per.pendingGap||0);
+      if(jobGap>=7){
+        t.msgs.push({ from:"them", text:NT_GAP_LINES[Math.floor(Math.random()*NT_GAP_LINES.length)], day:S.day, unread:!viewing });
+        per.lastGapAck=S.day; per.pendingGap=0;
+      } else {
+        var pf=(per.facts||[]).filter(function(f){ return f.kind==="promise"&&!f.surfaced&&S.day-f.day>=1; })[0];
+        if(pf){ pf.surfaced=true; t.msgs.push({ from:"them", text:NT_PROMISE_LINES[Math.floor(Math.random()*NT_PROMISE_LINES.length)], day:S.day, unread:!viewing }); }
+      }
+    }
+    var lastIn=t.msgs.filter(function(m){ return m.from==="them"; }).pop();
+    if(lastIn&&!viewing) ntNotify("💬 "+t.name, lastIn.text);
+    t.lastAct=Date.now();
+  });
+  P.emails.forEach(function(e){
+    if(e.msgs.length>(emBefore[e.id]||0)){
+      changed=true;
+      var viewingE=(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="emailThread"&&phUI.emailId===e.id);
+      if(viewingE) e.unread=false;
+      else ntNotify("✉️ "+e.from, e.subject);
+    }
+  });
+  phSyncBadges();
+  if(changed&&!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
+  if(typeof render==="function") render();
+};
+/* the real-time tick: drives appointed replies, typing windows,
+   unsolicited texts, callbacks, and the SocioSocial reaction trickle */
+setInterval(function(){
+  try{
+    if(typeof S==="undefined"||!S) return;
+    var P=phEnsure(); if(!P) return;
+    var now=Date.now(), didWork=false;
+    /* incoming callback expiry: an unanswered callback becomes a
+       missed call in the log — residue, not a dead end */
+    if(P.incoming&&now-P.incoming.at>50000){
+      ntLogCall({ day:S.day, name:P.incoming.name, addr:P.incoming.addr, type:"callback-missed", outcome:"They called back — you missed it" });
+      P.incoming=null; P.badges.calls=0; didWork=true;
+      if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
+    }
+    for(var i=P.pending.length-1;i>=0;i--){
+      var job=P.pending[i];
+      if(job.kind==="callback"){
+        if(job.rt&&now>=job.rt.at||S.day>job.day0){ P.pending.splice(i,1); ntFireCallback(job); didWork=true; }
+        continue;
+      }
+      if(job.kind==="sms-in"){
+        if(job.rt&&now>=job.rt.at||S.day>job.day0){
+          P.pending.splice(i,1);
+          var t=phThread(job.key);
+          if(t&&!t.dead){
+            var viewingIn=(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="smsThread"&&phUI.key===job.key);
+            t.msgs.push({ from:"them", text:job.text, day:S.day, unread:!viewingIn });
+            ntNotify("💬 "+t.name, job.text);
+            didWork=true;
+          }
+        }
+        continue;
+      }
+      if(job.rt&&(job.kind==="sms"||job.kind==="dm")){
+        var at=job.rt.at, typeStart=at-(job.rt.typeDur||3000);
+        var inAbort=job.rt.abort&&(now>typeStart+(job.rt.typeDur||3000)*0.4)&&(now<typeStart+(job.rt.typeDur||3000)*0.4+2600);
+        var shouldType=now>=typeStart&&now<at&&!inAbort;
+        if(shouldType&&!NT.typing[job.key||job.ntKey]){ NT.typing[job.key||job.ntKey]=true; if(!document.getElementById("phoneOverlay").classList.contains("hidden")&&(phUI.app==="smsThread")) phRender(); }
+        if(!shouldType&&NT.typing[job.key||job.ntKey]&&now<at){ NT.typing[job.key||job.ntKey]=false; if(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="smsThread") phRender(); }
+        if(now>=at){
+          NT.typing[job.key||job.ntKey]=false;
+          job.due=S.day; var rtJob=job; job.rt=null;
+          if(rtJob.gap!=null){ var e2=ntPersonForKey(rtJob.key||rtJob.ntKey); if(e2&&e2.person) e2.person.pendingGap=rtJob.gap; }
+          phDeliver();
+          didWork=true;
+        }
+      }
+    }
+    /* SocioSocial reactions trickle in uneven steps after a post —
+       clustered and jittered, never a smooth per-second counter */
+    if(P.socio.posted!==NT.lastPosted){
+      NT.lastPosted=P.socio.posted;
+      var n=2+Math.floor(Math.random()*3);
+      for(var j=0;j<n;j++) NT.follow.push({ at:now+20000+Math.random()*140000, n:1+Math.floor(Math.random()*3) });
+    }
+    for(var f=NT.follow.length-1;f>=0;f--){
+      if(now>=NT.follow[f].at){ P.socio.followers+=NT.follow[f].n; NT.follow.splice(f,1); if(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="socio") phRender(); }
+    }
+    /* mute respect on the audio bus */
+    if(PA.master&&typeof vcMuted!=="undefined") PA.master.gain.value=vcMuted?0:0.9;
+    if(didWork&&typeof render==="function") render();
+  }catch(e){}
+}, 600);
+
+/* ================= 5 · CALL TURN TIMING, BARGE-IN, SILENCE =================
+   vcSpeak is replaced (same contract: muted = silent, tap choices equal)
+   with per-person rate/pitch from the timing engine, a far-end room
+   tone under the voice, and a response-gap scheduler: the next NPC line
+   starts ~250 ms after an eager/agreeing player line, ~450 ms after a
+   neutral one, ~850 ms after a reluctant/hostile one — the PNAS pattern
+   (208 ms human gap; dispreferred responses +100–500 ms) scaled to a
+   click-driven game [Inference scaling]. Any player input while the
+   NPC is mid-line is a barge-in: pending and playing speech stops NOW,
+   and the NPC sometimes reacts to being cut off. */
+var _ntVcSpeakOrig=vcSpeak;
+function ntSpeakNow(text){
+  if(typeof vcMuted!=="undefined"&&vcMuted) return;
+  try{
+    if(!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    var speakText=text;
+    if(typeof VC!=="undefined"&&VC&&VC.memLine&&!VC.memSpoken){ speakText=VC.memLine+" "+text; VC.memSpoken=true; }
+    var u=new SpeechSynthesisUtterance(speakText);
+    var tr=null;
+    if(typeof VC!=="undefined"&&VC&&VC.perKey&&typeof S!=="undefined"&&S&&S.people&&S.people[VC.perKey]) tr=ntTraits(VC.perKey, S.people[VC.perKey]);
+    u.rate=tr?tr.voiceRate:1.02; u.pitch=tr?tr.voicePitch:1.0;
+    NT.speaking=true; NT.speakStart=Date.now();
+    NT.speakEstMs=Math.max(900, speakText.length/(14*(u.rate||1))*1000);
+    u.onend=function(){ NT.speaking=false; };
+    u.onerror=function(){ NT.speaking=false; };
+    window.speechSynthesis.speak(u);
+  }catch(e){ NT.speaking=false; }
+}
+vcSpeak=function(text){
+  var gap=NT.pendingGap||0; NT.pendingGap=0;
+  NT.speakTok++;
+  if(NT.speakTimer){ clearTimeout(NT.speakTimer); NT.speakTimer=null; }
+  if(gap>0){
+    var tok=NT.speakTok;
+    NT.speakTimer=setTimeout(function(){ if(NT.speakTok===tok) ntSpeakNow(text); }, gap);
+  } else ntSpeakNow(text);
+};
+function ntBargeIn(){
+  NT.speakTok++;
+  if(NT.speakTimer){ clearTimeout(NT.speakTimer); NT.speakTimer=null; }
+  var wasMidLine=NT.speaking&&(Date.now()-NT.speakStart)<NT.speakEstMs*0.85;
+  try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
+  NT.speaking=false;
+  if(wasMidLine&&typeof VC!=="undefined"&&VC&&!VC.over&&Math.random()<0.35){
+    var lines={ easy:"— oh! Sorry, go ahead, I'm listening.", skeptical:"— hold on. …Fine. Say your piece.", irritated:"— you cut me off. Say it, then." };
+    VC.cutLine=lines[VC.personality]||lines.skeptical;
+  }
+}
+/* silence ladder: ~6 s idle → reprompt in NEW words; ~6 s more → a
+   narrower prompt; ~6 s more → the NPC fills the silence or ends the
+   call gracefully. Never the same prompt twice (the fallback ladder). */
+var NT_REPROMPTS={
+  easy:["Take your time — I'm not going anywhere.","Sorry, did I lose you? I'm still here."],
+  skeptical:["You still there? I don't sit on silent calls long.","Hello? Say something or I'm hanging up."],
+  irritated:["Hello?? I don't have all day for dead air.","Say something or we're done here."]
+};
+var NT_NARROW=["Let's keep it simple: is a real conversation about selling this week, or not?","One question, yes or no: do you want to hear an actual number?"];
+function ntClearIdle(){ if(NT.idleTimer){ clearTimeout(NT.idleTimer); NT.idleTimer=null; } }
+function ntArmIdle(){
+  ntClearIdle();
+  if(typeof VC==="undefined"||!VC||VC.over) return;
+  NT.idleTimer=setTimeout(function(){
+    if(typeof VC==="undefined"||!VC||VC.over) return;
+    var modal=document.getElementById("vcModal");
+    if(!modal||!modal.classList.contains("open")) return;
+    VC.idleStage=(VC.idleStage||0)+1;
+    var box=document.getElementById("vcBox");
+    if(VC.idleStage===1){
+      var pool=NT_REPROMPTS[VC.personality]||NT_REPROMPTS.skeptical;
+      var line=pool[(VC.turn+((VC.repromptIdx||0)))%pool.length]; VC.repromptIdx=(VC.repromptIdx||0)+1;
+      if(box){ var d=document.createElement("div"); d.className="vc-line nt-idle"; d.innerHTML="<b>"+gatePerson(prop(VC.propId)).name+":</b> "+line; var anchor=box.querySelector(".vc-line"); if(anchor) anchor.insertAdjacentElement("afterend", d); }
+      vcSpeak(line);
+      ntArmIdle();
+    } else if(VC.idleStage===2){
+      var line2=NT_NARROW[VC.turn%NT_NARROW.length];
+      if(box){ var d2=document.createElement("div"); d2.className="vc-line nt-idle"; d2.innerHTML="<b>"+gatePerson(prop(VC.propId)).name+":</b> "+line2; var a2=box.querySelector(".vc-line"); if(a2) a2.insertAdjacentElement("afterend", d2); }
+      vcSpeak(line2);
+      ntArmIdle();
+    } else {
+      if(VC.turn>=1) vcFinish("The silence stretched, they filled it themselves, and the call wrapped up politely with nothing committed either way. No burn beyond the spent attempt.", false, "");
+      else vcFinish("The silence stretched, they said they had to run, and the call ended before it really started. No burn beyond the spent attempt.", false, "");
+    }
+  }, 6500);
+}
+/* call open: memory line chosen, room tone starts, contact day stamped */
+var _ntStartVoiceCall=startVoiceCall;
+startVoiceCall=function(id){
+  _ntStartVoiceCall(id);
+  if(typeof VC==="undefined"||!VC) return;
+  var p=prop(id); if(!p) return;
+  var per=gatePerson(p);
+  var gapDays=(per.lastDay!=null)?(S.day-per.lastDay):0;
+  if(gapDays>=7) ntFact(per, "gap", "You went silent for over a week.");
+  VC.memLine=ntMemLine(per);
+  VC.memSpoken=false; VC.idleStage=0; VC.picks=[];
+  per.lastDay=S.day;
+  var tr=ntTraits(per.key, per);
+  paRoomStart(tr.room);
+};
+/* render hook: memory + barge-in reaction lines ride the first/current
+   turn line; the idle ladder arms on every live turn */
+var _ntRenderVC=renderVC;
+renderVC=function(phase){
+  _ntRenderVC(phase);
+  if(phase!=="turn"||typeof VC==="undefined"||!VC) { if(phase==="start") ntClearIdle(); return; }
+  var box=document.getElementById("vcBox"); if(!box) return;
+  var lineEl=box.querySelector(".vc-line");
+  if(lineEl){
+    if(VC.turn===0&&VC.memLine&&!VC.memShown){ VC.memShown=true; var m=document.createElement("span"); m.className="vc-mem"; m.textContent=VC.memLine+" "; lineEl.insertBefore(m, lineEl.childNodes[1]||null); }
+    if(VC.cutLine){ var c=document.createElement("span"); c.className="vc-reaction"; c.textContent=VC.cutLine+" "; lineEl.insertBefore(c, lineEl.childNodes[1]||null); VC.cutLine=null; }
+  }
+  ntArmIdle();
+};
+/* choice hook: barge-in first, facts recorded, response gap set for the
+   NPC's next line. Scoring itself is untouched — this only observes. */
+var _ntVcChoose=vcChoose;
+vcChoose=function(idx){
+  ntBargeIn();
+  ntClearIdle();
+  if(typeof VC!=="undefined"&&VC){
+    var turnData=VC_TURNS[VC.turn];
+    var c=turnData?turnData.choices[idx]:null;
+    if(c){
+      VC.picks=VC.picks||[];
+      VC.picks.push({ turn:VC.turn, tag:c.tag, say:c.say, text:c.text });
+      var p=prop(VC.propId), per=gatePerson(p);
+      if(c.tag==="coax"&&VC.turn===1) ntFact(per, "promise", "You promised proof of funds today and a 14-day close.");
+      if(c.tag==="lie") ntFact(per, "claim", "You claimed to be the end buyer — all cash, just you.");
+      if(c.tag==="coax"&&VC.turn===1) ntFact(per, "npc", "They asked outright whether you assign the contract to another buyer.");
+      /* response gap for the next NPC line: eager fast, reluctant slow */
+      NT.pendingGap= c.tag==="coax" ? 250 : c.tag==="neutral" ? 450 : 850;
+      if(VC.personality==="irritated") NT.pendingGap+=150;
+    }
+  }
+  _ntVcChoose(idx);
+};
+
+/* ================= 7 · SCORECARD SPLIT: VERDICT vs TECHNIQUE =================
+   The verdict is the deal outcome. The technique score is separate,
+   weighted, and evidence-based: it quotes the player's own lines for
+   the biggest gain and the biggest burn. A player can run a good call
+   and still lose an unmotivated seller — the card says so plainly. */
+function ntTechnique(){
+  var tagScore={
+    coax:{ obj:90, clar:95, disc:85 },
+    neutral:{ obj:45, clar:40, disc:50 },
+    lie:{ obj:20, clar:5, disc:30 },
+    irritate:{ obj:10, clar:30, disc:15 }
+  };
+  var picks=(typeof VC!=="undefined"&&VC&&VC.picks)||[];
+  var cats={ obj:[], clar:[], disc:[] };
+  picks.forEach(function(pk){ var s=tagScore[pk.tag]||tagScore.neutral; cats.obj.push(s.obj); cats.clar.push(s.clar); cats.disc.push(s.disc); });
+  function avg(a){ return a.length? a.reduce(function(x,y){ return x+y; },0)/a.length : 50; }
+  var obj=avg(cats.obj), clar=avg(cats.clar), disc=avg(cats.disc);
+  /* talk ratio: player words vs NPC words across the turns played;
+     healthy wholesale calls sit near 45% player talk */
+  var pw=0, nw=0;
+  picks.forEach(function(pk){ pw+=(pk.say||"").split(/\s+/).filter(Boolean).length; });
+  if(typeof VC!=="undefined"&&VC){ for(var t=0;t<=Math.min(VC.turn, VC_TURNS.length-1);t++){ var L=VC_TURNS[t][VC.personality]; if(L) nw+=L.split(/\s+/).filter(Boolean).length; } }
+  var ratio=(pw+nw)>0? pw/(pw+nw) : 0.5;
+  var talk=Math.round(clamp(100-Math.abs(ratio-0.45)*220, 5, 100));
+  /* weights: objection handling 30 · clarity 25 · questions/discovery 25 · talk ratio 20 */
+  var total=Math.round(obj*0.30+clar*0.25+disc*0.25+talk*0.20);
+  var gain=picks.filter(function(pk){ return pk.tag==="coax"; })[0]||null;
+  var burn=picks.filter(function(pk){ return pk.tag==="lie"||pk.tag==="irritate"; })[0]||null;
+  return { total:total, obj:Math.round(obj), clar:Math.round(clar), disc:Math.round(disc), talk:talk, ratio:Math.round(ratio*100), gain:gain, burn:burn };
+}
+var _ntVcFinish=vcFinish;
+vcFinish=function(summary, success, turnedSay){
+  var tech=null, wasVC=(typeof VC!=="undefined"&&VC)?VC:null;
+  if(wasVC) tech=ntTechnique();
+  /* hang-up residue: how a call ends follows you. An irritated hang-up
+     can draw an angry text — or, if the call had genuinely warmed, an
+     apologetic callback. */
+  var residue=null;
+  if(wasVC&&summary.indexOf("You ended the call early")===0){
+    var perR=gatePerson(prop(wasVC.propId));
+    var ckR=ntContactKeyForProp(wasVC.propId);
+    if(wasVC.rap>=8) residue={ kind:"callback", propId:wasVC.propId };
+    else if(wasVC.personality==="irritated"||(wasVC.rap+wasVC.pat)<=-8) residue={ kind:"text", key:ckR, text:"You hung up on me mid-sentence. Real professional." };
+  }
+  if(wasVC&&(summary.indexOf("Hang-up.")===0||summary.indexOf("Caught.")===0)&&Math.random()<0.3){
+    residue={ kind:"callback", propId:wasVC.propId };
+  }
+  _ntVcFinish(summary, success, turnedSay);
+  ntClearIdle(); paRoomStop(); paEndClick();
+  try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
+  NT.speaking=false;
+  if(residue){
+    if(residue.kind==="callback") ntScheduleCallback(residue.propId, "residue");
+    else if(residue.key) ntScheduleTextIn(residue.key, residue.text);
+  }
+  if(!tech) return;
+  var verdict= success ? "COAXED — the deal moved" : "NO MOVEMENT — deal outcome unchanged";
+  /* file verdict + technique into the phone's call log entry */
+  var P=phEnsure();
+  if(P&&P.log.length&&P.log[0].day===S.day&&wasVC){ P.log[0].tech=tech.total; P.log[0].verdict=verdict; }
+  /* split card: verdict up top, technique below, evidence quoted */
+  var box=document.getElementById("vcBox"); if(!box) return;
+  var doneBtn=document.getElementById("vcDone"); if(!doneBtn) return;
+  var div=document.createElement("div"); div.className="sc-wrap";
+  div.innerHTML="<h3>Scorecard — two scores, on purpose</h3>"
+    +"<div class='sc-verdict'>Verdict: "+verdict+"</div>"
+    +"<p class='small muted' style='margin:2px 0 8px'>The verdict is what the deal did. The technique score is how you ran the call — they are scored separately, so a well-run call that loses an unmotivated seller still reads as a well-run call.</p>"
+    +"<div class='sc-row'><span>Objection handling · 30%</span><span class='meter'><i style='width:"+tech.obj+"%;background:var(--teal)'></i></span><b>"+tech.obj+"</b></div>"
+    +"<div class='sc-row'><span>Clarity · 25%</span><span class='meter'><i style='width:"+tech.clar+"%;background:var(--teal)'></i></span><b>"+tech.clar+"</b></div>"
+    +"<div class='sc-row'><span>Questions asked · 25%</span><span class='meter'><i style='width:"+tech.disc+"%;background:var(--teal)'></i></span><b>"+tech.disc+"</b></div>"
+    +"<div class='sc-row'><span>Talk ratio · 20% (you talked "+tech.ratio+"%)</span><span class='meter'><i style='width:"+tech.talk+"%;background:var(--teal)'></i></span><b>"+tech.talk+"</b></div>"
+    +"<p style='margin:8px 0 2px'><b>Technique: "+tech.total+" / 100</b></p>"
+    +(tech.gain? "<div class='sc-quote'><b>Biggest gain — your line</b>“"+tech.gain.say+"”</div>" : "<div class='sc-quote'><b>Biggest gain</b>No line clearly landed this call.</div>")
+    +(tech.burn? "<div class='sc-quote'><b>Biggest burn — your line</b>“"+tech.burn.say+"”</div>" : "<div class='sc-quote'><b>Biggest burn</b>Nothing burned. Flat is its own problem, but it isn't a burn.</div>")
+    +"<p class='small muted' style='margin:6px 0 0'>One thing to try next call: "+(tech.burn? "cut the line that burned — specifics and honesty are what move skeptics." : tech.gain? "open with the move that landed, sooner." : "ask one more question before you pitch — discovery is the cheapest rapport there is.")+"</p>";
+  doneBtn.parentNode.insertBefore(div, doneBtn);
+};
+</script>
 <script>
 "use strict";
 /* ================= SUPABASE AUTH GATE =================
@@ -8261,6 +9296,10 @@ wxEnsure();
     entered=false;
     var chip=document.getElementById("acctChip");
     if(chip&&chip.parentNode) chip.parentNode.removeChild(chip);
+    /* company bleed fix: the brand chips belong to the account that just
+       signed out — strip them at the wall, not at the next sign-in, so no
+       frame of the picker or header ever shows them under a new account */
+    ["coChip","coPicker","coLetterhead"].forEach(function(id){ var el=document.getElementById(id); if(el&&el.parentNode) el.parentNode.removeChild(el); });
     document.body.classList.add("auth-locked");
     wall.classList.remove("hidden");
     setMode("signin");
