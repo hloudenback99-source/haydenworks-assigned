@@ -1867,7 +1867,7 @@ function drawPocketBase(g,nb,T,opts){
     g.beginPath(); g.moveTo(T.X(0),T.Y(1));
     shore.forEach(function(pt){ g.lineTo(T.X(pt[0]),T.Y(pt[1])); });
     g.lineTo(T.X(1),T.Y(1)); g.closePath();
-    g.fillStyle=dark?"#2c4a68":"#7fb2dd"; g.fill();
+    g.fillStyle=dark?"#2c4a68":"#4a86c2"; g.fill();
     g.strokeStyle=dark?"rgba(214,196,150,.55)":"rgba(232,214,164,.9)"; g.lineWidth=Math.max(3,T.pw*0.006); g.lineCap="round";
     g.beginPath(); shore.forEach(function(pt,i){ const x=T.X(pt[0]),y=T.Y(pt[1]); if(i===0) g.moveTo(x,y); else g.lineTo(x,y); }); g.stroke();
     /* gentle wave ticks on the water */
@@ -1974,8 +1974,35 @@ function drawRoadDressing(g,nb,T,dark){
      every other arterial keeps its double yellow. */
   let lLineV=-1;
   if(nb.id==="englewood"){ const frL=[];
-    pk.roads.forEach(function(r){ if(r[0]>=2.4){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){ if(Math.abs(a[i+3]-a[i+1])<26) frL.push((a[i+1]+a[i+3])/2); } } });
+    /* the SAME line the 3D builder hangs the trestle on: median of the
+       wide E-W fragments CROSSING Halsted (u 460–560). The pocket-wide
+       median this used before landed on a different street entirely
+       (75 vs the trestle's 475), so both the old skip and any band
+       built on it suppressed paint on a street the trestle never
+       crosses and left the real crossing painted. */
+    pk.roads.forEach(function(r){ if(r[0]>=2.4){ const a=r[1]; for(let i=0;i+3<a.length;i+=2){ if(Math.abs(a[i+3]-a[i+1])<=26&&Math.min(a[i],a[i+2])<=560&&Math.max(a[i],a[i+2])>=460) frL.push((a[i+1]+a[i+3])/2); } } });
     if(frL.length){ frL.sort(function(a,b){ return a-b; }); lLineV=frL[Math.floor(frL.length/2)]; } }
+  /* Englewood station band (repro pass item 7): the trestle's own
+     street was only half the defect — the CROSSING street (Halsted)
+     also paints its double yellow straight through the structure, and
+     under the station platform on its south side, where the flat pair
+     reads as rails under the steel. The suppression is therefore a
+     REGION, not a street: the trestle band (the structure's z-extent
+     around the line, ±0.95 world units) across the whole pocket width,
+     plus the station footprint (platform/canopy/stair, z from +0.8 to
+     +3.6 south of the line) around Halsted's u. Any arterial segment
+     gets its painted pair CLIPPED out of that region, sub-interval by
+     sub-interval, whatever its orientation. */
+  let lBand=null;
+  if(lLineV>=0){
+    const pwE=pocketWorld(nb)||{w:46,h:46}, vz=1000/pwE.h, ux=1000/pwE.w;
+    lBand={ tLo:lLineV-0.95*vz, tHi:lLineV+0.95*vz, sLo:lLineV-3.6*vz, sHi:lLineV-0.8*vz, uLo:508-4.5*ux, uHi:508+4.5*ux };
+  }
+  function underL(u,v){
+    if(!lBand) return false;
+    if(v>=lBand.tLo&&v<=lBand.tHi) return true; /* beneath the trestle */
+    return v>=lBand.sLo&&v<=lBand.sHi&&u>=lBand.uLo&&u<=lBand.uHi; /* beneath the station */
+  }
   /* centre lines + lane dashes */
   segs.forEach(function(s){
     const rp=roadPx(s.w), dx=s.x2-s.x1, dy=s.y2-s.y1, nx=-dy/s.len, ny=dx/s.len;
@@ -1983,7 +2010,25 @@ function drawRoadDressing(g,nb,T,dark){
       if(lLineV>=0){ const midV=(1-((s.y1+s.y2)/2-T.y0)/T.ph)*1000, duL=dx/T.pw*1000, dvL=-dy/T.ph*1000;
         if(Math.abs(midV-lLineV)<16&&Math.abs(dvL)<=Math.abs(duL)*0.45) return; /* the trestle's street: steel only, no flat paint */ }
       g.strokeStyle=dark?"rgba(185,143,29,.9)":"rgba(216,169,31,.92)"; g.lineWidth=Math.max(1.1,rp*0.055);
-      [-0.10,0.10].forEach(function(o){ g.beginPath(); g.moveTo(s.x1+nx*rp*o,s.y1+ny*rp*o); g.lineTo(s.x2+nx*rp*o,s.y2+ny*rp*o); g.stroke(); });
+      if(lBand){
+        /* clipped pair: walk the segment in pocket space, keep only
+           the runs that are not under the structure or the station */
+        const u1=(s.x1-T.x0)/T.pw*1000, v1=(1-(s.y1-T.y0)/T.ph)*1000, u2=(s.x2-T.x0)/T.pw*1000, v2=(1-(s.y2-T.y0)/T.ph)*1000;
+        const n=Math.max(2,Math.ceil(s.len/3)), runs=[]; let run=null;
+        for(let i2=0;i2<=n;i2++){ const f=i2/n, sup=underL(u1+(u2-u1)*f, v1+(v2-v1)*f);
+          if(!sup&&run===null) run=f;
+          if((sup||i2===n)&&run!==null){ runs.push([Math.max(0,run-0.5/n), Math.min(1,f)]); run=null; } }
+        [-0.10,0.10].forEach(function(o){
+          runs.forEach(function(rn){
+            g.beginPath();
+            const steps=Math.max(1,Math.round((rn[1]-rn[0])*n));
+            for(let k2=0;k2<=steps;k2++){ const f=rn[0]+(rn[1]-rn[0])*k2/steps, px=s.x1+dx*f+nx*rp*o, py=s.y1+dy*f+ny*rp*o; if(k2===0) g.moveTo(px,py); else g.lineTo(px,py); }
+            g.stroke();
+          });
+        });
+      } else {
+        [-0.10,0.10].forEach(function(o){ g.beginPath(); g.moveTo(s.x1+nx*rp*o,s.y1+ny*rp*o); g.lineTo(s.x2+nx*rp*o,s.y2+ny*rp*o); g.stroke(); });
+      }
     } else if(s.w>=1.3){
       g.strokeStyle=dark?"rgba(210,220,228,.55)":"rgba(240,244,246,.66)"; g.lineWidth=Math.max(1,rp*0.05);
       g.beginPath();
@@ -3942,10 +3987,23 @@ function buildGeometryCorrections(grp, nb, pw){
     sand shoreline at the pocket's north edge out to the horizon. */
     const shore5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,2.2), new THREE.MeshStandardMaterial({color:0xd9c08a,roughness:.95,metalness:0}));
     shore5.rotation.x=-Math.PI/2; shore5.position.set(0,0.012,-pw.h/2-0.9); grp.add(shore5);
-    const wmat=new THREE.MeshStandardMaterial({color:0x2e6db0,roughness:.16,metalness:.08});
+    /* deepened (repro pass item 8): the lake read as haze, not water —
+       the audit saw "no lake" on the floor and a washed-out band in
+       the preview. Measured on the rendered frame, the cause is this
+       build's colour pipeline: hex colours are treated as LINEAR and
+       re-encoded to sRGB on output, roughly doubling the perceived
+       brightness of a mid-blue, and a smooth Standard surface added
+       a broad sun glint on top (the frame looks at the water from
+       the south, sun behind the camera). 0x2e6db0 therefore rendered
+       at the sky's own pale blue. The water is now Lambert (no
+       specular path) with hex values chosen in the pipeline's own
+       terms — they render as a saturated deep blue, verified by
+       sampling the rendered frame — with a darker deep-water plane
+       beyond it. */
+    const wmat=new THREE.MeshLambertMaterial({color:0x0a2a4d});
     const wp5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,64), wmat);
     wp5.rotation.x=-Math.PI/2; wp5.position.set(0,0.01,-pw.h/2-1.6-31); grp.add(wp5); T3.lakePlane=wp5;
-    const deep5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,40), new THREE.MeshStandardMaterial({color:0x1d4e89,roughness:.22,metalness:.05}));
+    const deep5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,40), new THREE.MeshLambertMaterial({color:0x061a33}));
     deep5.rotation.x=-Math.PI/2; deep5.position.set(0,0.008,-pw.h/2-1.6-64-19); grp.add(deep5);
   }
   if(nb.id==="hyde-park"&&pk.names&&pk.names[0]){ /* fountain + statue massing on the Square island */
@@ -4516,7 +4574,7 @@ function frameCameraForMap(snap){
      lots spill past the bottom bar — the same spill the solver above
      already accepts when a spread exceeds the frame. */
   let phiT=0.92, tzLo=-8, rFloor=0;
-  if(S.mapId==="north-collinwood"){ tz=Math.min(tz,-17); tzLo=-18; phiT=0.85; rFloor=44; }
+  if(S.mapId==="north-collinwood"){ tz=Math.min(tz,-18); tzLo=-19; phiT=0.95; rFloor=44; }
   T3.targetTheta=0; T3.targetPhi=phiT; T3.targetRadius=Math.max(r,rFloor);
   T3.targetPos.set(clamp(tx,-14,14),0,clamp(tz,tzLo,16));
   if(snap){ T3.theta=0; T3.phi=phiT; T3.radius=T3.targetRadius; T3.camPos.copy(T3.targetPos); }
@@ -4634,8 +4692,22 @@ function vcSpeak(text){
   if(vcMuted) return;
   try{ if(window.speechSynthesis){ window.speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.02; window.speechSynthesis.speak(u); } }catch(e){}
 }
-function vcPersonalityRoll(){
-  const r=Math.random();
+function vcPersonalityRoll(key){
+  /* ONE PERSON, ONE DECK (repro pass item 1): the draw is seeded on the
+     person key, so a person's deck is a fact about them, not a coin flip
+     stored on whichever copy of the record a route happened to touch.
+     The old Math.random draw was stored on the record at first call;
+     any path that rebuilt or restored the record without the field
+     (an older autosave snapshot, a fresh campaign shell) re-rolled a
+     DIFFERENT deck for the same name, and the Call Log showed one
+     person with two decks. Seeded on the key, every route — Contacts,
+     Calls, panel Voice, callback answer — and every restore derives
+     the identical deck for the identical person. Same distribution as
+     before: 10% easy / 50% skeptical / 40% irritated. */
+  let h=2166136261;
+  const s="deck|"+(key||"");
+  for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
+  const r=((h>>>0)%10000)/10000;
   if(r<0.10) return "easy";
   if(r<0.60) return "skeptical";
   return "irritated";
@@ -4677,7 +4749,7 @@ function startVoiceCall(id, personKey){
      drawn once, at first contact, and kept on their record — it rides the
      save with the rest of S.people, so the same person never re-rolls
      between calls. The play-test Reroll button rewrites the stored deck. */
-  if(!per.deckPersonality) per.deckPersonality=vcPersonalityRoll();
+  if(!per.deckPersonality) per.deckPersonality=vcPersonalityRoll(per.key);
   VC={propId:id, personality:per.deckPersonality, turn:0, rap:0, pat:0, history:[], turned:"", over:false, perKey:per.key};
   renderVC("start");
 }
@@ -9437,13 +9509,13 @@ function ntFireCallback(job){
 }
 function ntAnswerIncoming(){
   var P=phEnsure(); if(!P||!P.incoming) return;
-  var id=P.incoming.propId, pkA=P.incoming.personKey||null; P.incoming=null; P.badges.calls=0;
+  var id=P.incoming.propId, pkA=P.incoming.personKey||null; P.incoming=null; P.badges.calls=0; P.missedCb=false;
   phClose(); startVoiceCall(id, pkA);
 }
 function ntDeclineIncoming(){
   var P=phEnsure(); if(!P||!P.incoming) return;
-  ntLogCall({ day:S.day, name:P.incoming.name, addr:P.incoming.addr, type:"callback-declined", outcome:"They called back and you let it go" });
-  P.incoming=null; P.badges.calls=0; phRender();
+  ntLogCall({ day:S.day, name:P.incoming.name, key:P.incoming.personKey||"", addr:P.incoming.addr, type:"callback-declined", outcome:"They called back and you let it go" });
+  P.incoming=null; P.badges.calls=0; P.missedCb=false; phRender();
   if(typeof render==="function") render();
 }
 
@@ -9473,7 +9545,12 @@ function phSyncBadges(){
     if(l.lid.indexOf("soc-x-")===0&&!P.threads["socio:"+l.lid]) dm++;
   });
   P.badges.sms=sms; P.badges.dm=dm;
-  if(P.incoming) P.badges.calls=1; else if(P.badges.calls==null) P.badges.calls=0;
+  /* a callback that rang out unanswered is still unviewed content:
+     P.missedCb keeps the calls badge lit until the player opens the
+     Calls app (repro pass item 4 — the ring expiring used to clear
+     the badge, so a player who looked minutes later found no banner,
+     no badge, nothing) */
+  if(P.incoming||P.missedCb) P.badges.calls=1; else P.badges.calls=0;
 }
 var _ntPhBadgeTotal=phBadgeTotal;
 phBadgeTotal=function(){
@@ -9528,13 +9605,27 @@ phEntryCard=function(e){
   }
   return h;
 };
+/* the top-bar Phone button must tell the same truth as the in-phone
+   badges at all times (repro pass item 3): it used to refresh only in
+   the main render(), so reading a thread inside the phone cleared the
+   in-app badge but left "Phone · N new" stale until some unrelated
+   floor render happened. Every phone render now ends by recomputing
+   the top bar from the same phBadgeTotal the tiles use. */
+function ntSyncTopBadge(){
+  var bp=document.getElementById("btnPhone"); if(!bp) return;
+  var n=phBadgeTotal();
+  bp.innerHTML="📱 Phone"+(n?" · "+n+" new":"");
+}
 /* phone render hook: sync badges from content truth, and surface an
    incoming callback as a banner on the home screen */
 var _ntPhRender=phRender;
 phRender=function(){
   _ntPhRender();
   var P=phEnsure(); if(!P) return;
+  /* viewing the Calls app is what clears a missed callback's badge */
+  if(phUI.app==="calls"&&P.missedCb) P.missedCb=false;
   phSyncBadges();
+  ntSyncTopBadge();
   var scr=document.getElementById("phoneScreen"); if(!scr) return;
   var b=phBadgeTotal();
   /* the home tiles were drawn before the sync — refresh their badges in place */
@@ -9796,8 +9887,12 @@ setInterval(function(){
     /* incoming callback expiry: an unanswered callback becomes a
        missed call in the log — residue, not a dead end */
     if(P.incoming&&now-P.incoming.at>90000){
-      ntLogCall({ day:S.day, name:P.incoming.name, addr:P.incoming.addr, type:"callback-missed", outcome:"They called back — you missed it" });
-      P.incoming=null; P.badges.calls=0; didWork=true;
+      ntLogCall({ day:S.day, name:P.incoming.name, key:P.incoming.personKey||"", addr:P.incoming.addr, type:"callback-missed", outcome:"They called back — you missed it" });
+      /* the ring ends, but the miss stays badged until viewed — the
+         badge only clears when the player opens Calls (see the
+         phRender hook), never just because time passed */
+      P.incoming=null; P.missedCb=true; didWork=true;
+      phSyncBadges(); ntSyncTopBadge();
       if(!document.getElementById("phoneOverlay").classList.contains("hidden")) phRender();
     }
     for(var i=P.pending.length-1;i>=0;i--){
