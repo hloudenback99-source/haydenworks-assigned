@@ -756,6 +756,7 @@ table.stmt td .muted-note{font-weight:600}
 .offer-table td.num{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .offer-table .st{font-size:10px;font-weight:800;letter-spacing:.04em;padding:1px 5px;border-radius:4px;white-space:nowrap}
 .st-conf{color:var(--teal)} .st-stated{color:#7a5c00;background:color-mix(in srgb, var(--gold) 25%, var(--panel))} .st-unk{color:var(--muted)}
+.src-tag{display:inline-block;background:color-mix(in srgb, var(--gold) 30%, var(--panel));color:var(--ink);border:1px solid color-mix(in srgb, var(--gold) 55%, transparent);border-radius:99px;padding:0 7px;font-size:10.5px;font-weight:700;white-space:nowrap;vertical-align:1px}
 #offerModal{z-index:95}
 .present-note{font-size:12.5px;color:var(--muted);font-weight:600;margin-top:5px}
 
@@ -3355,10 +3356,17 @@ function buildGeometryCorrections(grp, nb, pw){
   });
   /* ---- NAMED PER-MAP FEATURES ---- */
   const stoneMat=new THREE.MeshStandardMaterial({map:TEXC.stone,roughness:.9});
-  if(nb.id==="north-collinwood"){ /* Lake Erie water plane continuing past the pocket's north edge */
-    const wmat=new THREE.MeshStandardMaterial({color:0x6ea3d4,roughness:.35,metalness:.05});
-    const wp5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,15), wmat);
-    wp5.rotation.x=-Math.PI/2; wp5.position.set(0,0.01,-pw.h/2-7.4); grp.add(wp5); T3.lakePlane=wp5;
+  if(nb.id==="north-collinwood"){ /* Lake Erie (fix pass item 14): the water
+    was a 15-deep strip of pale blue parked past the frame edge, so it read
+    as a band, not a lake. Now a deep, saturated water body running from a
+    sand shoreline at the pocket's north edge out to the horizon. */
+    const shore5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,2.2), new THREE.MeshStandardMaterial({color:0xd9c08a,roughness:.95,metalness:0}));
+    shore5.rotation.x=-Math.PI/2; shore5.position.set(0,0.012,-pw.h/2-0.9); grp.add(shore5);
+    const wmat=new THREE.MeshStandardMaterial({color:0x2e6db0,roughness:.16,metalness:.08});
+    const wp5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,64), wmat);
+    wp5.rotation.x=-Math.PI/2; wp5.position.set(0,0.01,-pw.h/2-1.6-31); grp.add(wp5); T3.lakePlane=wp5;
+    const deep5=new THREE.Mesh(new THREE.PlaneGeometry(pw.w*1.9,40), new THREE.MeshStandardMaterial({color:0x1d4e89,roughness:.22,metalness:.05}));
+    deep5.rotation.x=-Math.PI/2; deep5.position.set(0,0.008,-pw.h/2-1.6-64-19); grp.add(deep5);
   }
   if(nb.id==="hyde-park"&&pk.names&&pk.names[0]){ /* fountain + statue massing on the Square island */
     const nm=pk.names[0], c=toWorld(nm[1],nm[2]);
@@ -3422,13 +3430,31 @@ function buildGeometryCorrections(grp, nb, pw){
    shadows the real structure throws across 63rd. */
 function buildElevatedL(grp, nb, pw){
   const pk=pocketOf(nb); if(!pk||!pk.roads) return;
-  let best=null, bd=1e18;
-  pk.roads.forEach(function(r){ const a=r[1]; for(let i=0;i+1<a.length;i+=2){ const d=Math.hypot(a[i]-508,a[i+1]-455); if(d<bd){ bd=d; best=r; } } });
-  let pts=[];
-  if(best){ const a=best[1]; for(let i=0;i+1<a.length;i+=2) pts.push([(a[i]/1000-0.5)*pw.w,(0.5-a[i+1]/1000)*pw.h]); }
-  if(pts.length<2) pts=[[-pw.w/2,2],[pw.w/2,2]];
-  const steel=new THREE.MeshStandardMaterial({color:0x74513a, roughness:.6, metalness:.5});
-  const steelD=new THREE.MeshStandardMaterial({color:0x503a2a, roughness:.72, metalness:.45});
+  /* ROUTE (fix pass item 13): the old builder hung the whole structure on
+     the single road fragment nearest one anchor point — a short N–S
+     Halsted segment — with no rails on top, so the 'L' read as flat
+     yellow at-grade track. The line actually runs the E–W arterial
+     (W 63rd St): take the median line of the wide E–W fragments crossing
+     Halsted (x≈508) and run the trestle the full width of the pocket. */
+  const ys=[];
+  pk.roads.forEach(function(r){
+    if(r[0]<2.4) return; const a=r[1];
+    for(let i=0;i+3<a.length;i+=2){
+      if(Math.abs(a[i+3]-a[i+1])<=26 && Math.min(a[i],a[i+2])<=560 && Math.max(a[i],a[i+2])>=460) ys.push((a[i+1]+a[i+3])/2);
+    }
+  });
+  ys.sort(function(a,b){ return a-b; });
+  const yLine=ys.length? ys[Math.floor(ys.length/2)] : 74;
+  const zLine=(0.5-yLine/1000)*pw.h;
+  const halstedX=(508/1000-0.5)*pw.w;
+  const pts=[[-pw.w/2-2, zLine],[pw.w/2+2, zLine]];
+  /* steel-grey structure with rust only as an accent, bright twin rails
+     on top of the ties — an elevated steel trestle, not a road marking */
+  const steel=new THREE.MeshStandardMaterial({color:0x707880, roughness:.48, metalness:.62});
+  const steelD=new THREE.MeshStandardMaterial({color:0x474e55, roughness:.6, metalness:.55});
+  const rust=new THREE.MeshStandardMaterial({color:0x7a4a30, roughness:.66, metalness:.4});
+  const railMat=new THREE.MeshStandardMaterial({color:0xd7dce2, roughness:.26, metalness:.9});
+  const conc=new THREE.MeshStandardMaterial({color:0x9aa0a4, roughness:.9, metalness:.05});
   const H=3.15, lg=new THREE.Group(); grp.add(lg);
   let acc=0;
   for(let i=0;i+1<pts.length;i++){
@@ -3443,15 +3469,33 @@ function buildElevatedL(grp, nb, pw){
     for(let t2=0;t2<nTies;t2++){ const f=(t2+0.5)/nTies;
       const tie=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.07,0.22), steelD);
       tie.position.set(x1+dx*f,H+0.29,z1+dz*f); tie.rotation.y=ang; lg.add(tie); }
-    /* bents every ~3.4 world units along the run */
+    /* the twin steel rails the ties exist to carry */
+    [-0.45,0.45].forEach(function(o){
+      const rail=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.09,len), railMat);
+      rail.position.set(mx+nx*o,H+0.37,mz+nz*o); rail.rotation.y=ang; lg.add(rail);
+    });
+    /* bents every ~3.4 world units: paired columns, a cross beam, and
+       X-bracing in the across plane so the structure reads as a trestle
+       from street level, not two sticks */
     let d0=3.4-acc;
     while(d0<len){ const f=d0/len, bx=x1+dx*f, bz=z1+dz*f;
-      [-0.55,0.55].forEach(function(o){ const col=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.12,H,6), steelD); col.position.set(bx+nx*o,H/2,bz+nz*o); col.castShadow=true; lg.add(col); });
-      const cross=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.22,0.22), steel); cross.position.set(bx,H-0.18,bz); cross.rotation.y=ang; lg.add(cross);
+      const bent=new THREE.Group(); bent.position.set(bx,0,bz); bent.rotation.y=ang; lg.add(bent);
+      [-0.55,0.55].forEach(function(o){ const col=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.12,H,6), steelD); col.position.set(o,H/2,0); col.castShadow=true; bent.add(col); });
+      const cross=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.22,0.22), steel); cross.position.set(0,H-0.18,0); bent.add(cross);
+      const braceLen=Math.hypot(1.1,H-0.6), tilt=Math.atan2(1.1,H-0.6);
+      [1,-1].forEach(function(s){ const br=new THREE.Mesh(new THREE.BoxGeometry(0.07,braceLen,0.07), rust); br.position.set(0,(H-0.6)/2+0.3,0); br.rotation.z=s*tilt; bent.add(br); });
       d0+=3.4;
     }
     acc=(acc+len)%3.4;
   }
+  /* Halsted station hint: a platform and canopy on the south side of the
+     line where it crosses Halsted, with a stair block down to the street */
+  const st=new THREE.Group(); st.position.set(halstedX,0,zLine); lg.add(st);
+  const plat=new THREE.Mesh(new THREE.BoxGeometry(7.5,0.25,2.4), conc); plat.position.set(0,H+0.2,2.05); plat.castShadow=true; st.add(plat);
+  [-3.4,-1.15,1.15,3.4].forEach(function(px){ const post=new THREE.Mesh(new THREE.BoxGeometry(0.09,2.1,0.09), steelD); post.position.set(px,H+1.35,2.05); st.add(post); });
+  const canopy=new THREE.Mesh(new THREE.BoxGeometry(7.9,0.12,2.8), steel); canopy.position.set(0,H+2.45,2.05); canopy.castShadow=true; st.add(canopy);
+  const stripe=new THREE.Mesh(new THREE.BoxGeometry(7.9,0.16,0.1), rust); stripe.position.set(0,H+2.3,3.42); st.add(stripe);
+  const stair=new THREE.Mesh(new THREE.BoxGeometry(1.2,H,1.2), steelD); stair.position.set(3.1,H/2,2.05); stair.castShadow=true; st.add(stair);
   T3.hasEl=true;
 }
 /* Tower Grove Park edge: a low limestone wall with an iron fence run
@@ -3872,6 +3916,9 @@ function frameCameraForMap(snap){
   const H2=r*tanF/depthProj; /* world depth per unit of NDC height */
   const loZ=mxz+botB*H2, hiZ=mnz+topB*H2;
   let tz=(loZ<=hiZ)? (loZ+hiZ)/2 : cz;
+  /* North Collinwood: bias the default frame north so the Lake Erie
+     shoreline and water sit inside it, not past its edge (item 14) */
+  if(S.mapId==="north-collinwood") tz-=4;
   T3.targetTheta=0; T3.targetPhi=0.92; T3.targetRadius=r;
   T3.targetPos.set(clamp(tx,-14,14),0,clamp(tz,-8,16));
   if(snap){ T3.theta=0; T3.phi=0.92; T3.radius=r; T3.camPos.copy(T3.targetPos); }
@@ -4021,10 +4068,19 @@ const VC_TURNS=[
      {text:"Pushy close: 'Sign now, don't think about it'", tag:"irritate", say:"Just sign now, don't overthink it, this offer expires in an hour."}
    ]}
 ];
-function startVoiceCall(id){
+function vcPerson(p){
+  if(typeof VC!=="undefined"&&VC&&VC.perKey&&typeof S!=="undefined"&&S&&S.people&&S.people[VC.perKey]) return S.people[VC.perKey];
+  return gatePerson(p);
+}
+function startVoiceCall(id, personKey){
   const p=prop(id); if(!p) return;
-  const per=gatePerson(p);
-  VC={propId:id, personality:vcPersonalityRoll(), turn:0, rap:0, pat:0, history:[], turned:"", over:false, perKey:per.key};
+  const per=(personKey&&typeof S!=="undefined"&&S&&S.people&&S.people[personKey])?S.people[personKey]:gatePerson(p);
+  /* DECK PERSISTENCE (fix pass item 4): a person's deck personality is
+     drawn once, at first contact, and kept on their record — it rides the
+     save with the rest of S.people, so the same person never re-rolls
+     between calls. The play-test Reroll button rewrites the stored deck. */
+  if(!per.deckPersonality) per.deckPersonality=vcPersonalityRoll();
+  VC={propId:id, personality:per.deckPersonality, turn:0, rap:0, pat:0, history:[], turned:"", over:false, perKey:per.key};
   renderVC("start");
 }
 function vcMood(){
@@ -4039,19 +4095,19 @@ function vcMood(){
 function renderVC(phase){
   const box=document.getElementById("vcBox"); const modal=document.getElementById("vcModal"); if(!box||!modal) return;
   modal.classList.add("open");
-  const p=prop(VC.propId); const per=gatePerson(p);
+  const p=prop(VC.propId); const per=vcPerson(p);
   const persLabel={easy:"Easy",skeptical:"Skeptical",irritated:"Irritated"}[VC.personality];
   if(phase==="start"){
     box.innerHTML="<h2 style='margin:0 0 4px;font-size:26px'>Voice Call — "+p.addr+"</h2>"
-      +"<p class='small muted'>Simulated call. Nobody real is on the other end. · Talking to: <b>"+per.name+"</b> ("+per.role+") via "+CHANNELS[p.channel].label+" · Personality drawn: <b>"+persLabel+"</b> (deck: Easy ~10% · Skeptical ~50% · Irritated ~40%)</p>"
-      +"<p class='small'>They speak out loud if your browser allows it (mute anytime). You answer by tapping a line — always available and equally valid — or by voice where speech recognition is supported. What you say moves hidden rapport/patience; the score card at the end shows exactly where it turned.</p>"
+      +"<p class='small muted'>Simulated call. Nobody real is on the other end. · Talking to: <b>"+per.name+"</b> ("+per.role+") via "+CHANNELS[p.channel].label+" · Their deck: <b>"+persLabel+"</b> (drawn at first contact — the same person never re-rolls)</p>"
+      +"<p class='small'>They speak out loud if your browser allows it (mute anytime). You answer by tapping a line — always available and equally valid — or by voice where speech recognition is supported. What you say moves hidden rapport/patience; the score card at the end shows exactly where it turned. A call is a contact: <b>$40 contact cost</b> and about <b>25 minutes</b> of game time — no day passes. (The phone line's $2 call usage is separate and bills monthly.)</p>"
       +"<div style='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0'><button class='btn primary' id='vcBegin'>Begin Call</button>"
       +"<button class='btn' id='vcReroll'>Reroll personality (play-test)</button>"
       +"<button class='btn' id='vcMute'>"+(vcMuted?"Unmute voice":"Mute voice")+"</button>"
       +"<button class='btn' id='vcClose'>Not now — use standard contact</button></div>"
       +"<p class='small muted' id='vcSttNote'></p>";
     document.getElementById("vcBegin").onclick=function(){ renderVC("turn"); const line=VC_TURNS[0][VC.personality]; vcSpeak(line); };
-    document.getElementById("vcReroll").onclick=function(){ const order=["easy","skeptical","irritated"]; VC.personality=order[(order.indexOf(VC.personality)+1)%3]; renderVC("start"); };
+    document.getElementById("vcReroll").onclick=function(){ const order=["easy","skeptical","irritated"]; VC.personality=order[(order.indexOf(VC.personality)+1)%3]; per.deckPersonality=VC.personality; renderVC("start"); };
     document.getElementById("vcMute").onclick=function(){ vcMuted=!vcMuted; if(vcMuted){ try{window.speechSynthesis&&window.speechSynthesis.cancel();}catch(e){} } renderVC("start"); };
     document.getElementById("vcClose").onclick=function(){ modal.classList.remove("open"); VC=null; };
     const note=document.getElementById("vcSttNote");
@@ -4100,7 +4156,7 @@ function vcListen(){
   }catch(e){ if(msg) msg.textContent="Speech recognition failed to start — tap a line instead."; }
 }
 function vcChoose(idx){
-  const p=prop(VC.propId); const per=gatePerson(p); const sp=sellerPerson(p);
+  const p=prop(VC.propId); const per=vcPerson(p); const sp=sellerPerson(p);
   const turnData=VC_TURNS[VC.turn]; const c=turnData.choices[idx];
   let label="", effectRap=0, effectPat=0;
   if(c.tag==="coax"){ effectRap= VC.personality==="skeptical"?10:8; effectPat=4; label="Landed: "+c.text; if(!VC.turned) VC.turned="“"+c.say+"”"; }
@@ -4142,8 +4198,12 @@ function vcChoose(idx){
   vcSpeak(VC_TURNS[VC.turn][VC.personality]);
 }
 function vcFinish(summary, success, turnedSay){
-  const p=prop(VC.propId); const per=gatePerson(p);
-  spend(40); advanceDays(1); p.contacts++;
+  const p=prop(VC.propId); const per=vcPerson(p);
+  /* CLOCK (fix pass item 10): a call costs the $40 contact cost and the
+     25 minutes stated on the call screen — it never advances a day, and
+     the clock never runs backwards. (The day-based contact action is a
+     different button and still takes its labelled day.) */
+  spend(40); if(typeof window.advanceClockMinutes==="function") window.advanceClockMinutes(25); p.contacts++;
   per.calls=(per.calls||0)+1;
   per.log.unshift("Day "+S.day+": Voice call ("+VC.personality+") — "+(success?"coaxed, price moved":"no movement / ended")+".");
   if(per.log.length>6) per.log.pop();
@@ -4156,6 +4216,7 @@ function vcFinish(summary, success, turnedSay){
     +"<p><b>What landed</b><br>"+landed+"</p><p><b>What burned</b><br>"+burned+"</p>"
     +"<p><b>Where it turned</b><br>"+(VC.turned? VC.turned : (turnedSay? "“"+turnedSay+"”" : "No single turning line — the call stayed flat."))+"</p>"
     +"<p class='small'>Rapport change this call: "+(VC.rap>=0?"+":"")+VC.rap+" · Patience change: "+(VC.pat>=0?"+":"")+VC.pat+" · Full meters and the call log are on the person card in the detail panel.</p>"
+    +"<p class='small muted'>Call time: 25 minutes · Contact cost: $40 · Phone-line usage ($2) bills separately on the monthly statement. No day passed.</p>"
     +"<button class='btn primary' id='vcDone'>Back to the deal</button>";
   document.getElementById("vcDone").onclick=function(){ document.getElementById("vcModal").classList.remove("open"); VC=null; render(); };
   render();
@@ -4331,10 +4392,18 @@ function selectProp(id,ev){
   $("#popX").onclick=()=>{ pop.classList.remove("open"); expandOverlays(); };
   $("#popGo").onclick=()=>{ pop.classList.remove("open"); openWorkup(p.id); };
 }
+/* SOURCE TAG (fix pass item 12): a lead's origin — Marketing and its
+   channel, SocioSocial, a storm — rides the record (p.source /
+   p.mktChannel) but never rendered, so a delivered marketing lead looked
+   like any other card. It now shows on the Pipeline card and the workup. */
+function srcTagHTML(p){
+  if(!p||!p.source) return "";
+  return " <span class='src-tag' title='Lead source'>"+p.source+(p.mktChannel? " · "+p.mktChannel : "")+"</span>";
+}
 function renderPipeline(){
   const cols=[["Leads",["lead"]],["Contacting",["contacting","ready","accepted"]],["Under Contract",["contracted","optioned"]],["Rehab / Hold",["rehab-ready","hold-ready","rehab","listed","rented"]],["Closed / Dead",["closed","dead"]]];
   $("#pipe").innerHTML=cols.map(c=>"<div class='col'><h4>"+c[0]+"</h4>"
-    +(S.props.filter(p=>!p.vacant&&c[1].includes(p.stage)).map(p=>"<div class='card' data-pid='"+p.id+"'><b>"+p.addr+"</b>"+stageLabel(p)+" · "+keyNum(p)+"</div>").join("")||"<div class='small muted'>Nothing here.</div>")
+    +(S.props.filter(p=>!p.vacant&&c[1].includes(p.stage)).map(p=>"<div class='card' data-pid='"+p.id+"'><b>"+p.addr+"</b>"+stageLabel(p)+" · "+keyNum(p)+srcTagHTML(p)+"</div>").join("")||"<div class='small muted'>Nothing here.</div>")
     +"</div>").join("")
     +"<div class='col'><h4>Vacant lots</h4>"+(S.props.filter(p=>p.vacant).map(p=>"<div class='card' data-pid='"+p.id+"'><b>"+p.addr+"</b>Run marketing to fill</div>").join("")||"<div class='small muted'>None.</div>")+"</div>";
   document.querySelectorAll("#pipe .card").forEach(el=>el.addEventListener("click",()=>{ S.sel=Number(el.dataset.pid); S.view="floor"; syncSegs(); render(); collapseOverlays(); }));
@@ -4538,16 +4607,16 @@ function actionRowHTML(p){
   const allConf=statsAllConfirmed(p);
   const offerReady=statLocked(p,"arv")&&statLocked(p,"repair");
   if(st==="lead"||st==="contacting"){
-    B.push(abtn({act:"contact",label:"Call",sub:"$40 · 1 day",cls:"go"}));
-    B.push(abtn({vc:1,label:"Voice",sub:"live call"}));
+    B.push(abtn({act:"contact",label:"Call",sub:"$40 contact · 1 day",cls:"go"}));
+    B.push(abtn({vc:1,label:"Voice",sub:"live call · $40 · ~25 min"}));
     B.push(p.contacts<1? abtn({off:1,label:"Walk",sub:"$75 · 1 day",why:"Call the seller first — boots on the ground needs the seller's permission to walk the property."})
                        : abtn({boots:1,label:"Walk",sub:"$75 · 1 day",cls:"tealb"}));
     B.push(abtn({off:1,label:"Offer",why:st==="lead"?"Contact the seller first. Offers open at the underwrite step, and they run on locked stats only.":"Finish the conversations to reach the underwrite step. Offers run on locked stats only."}));
     B.push(abtn({off:1,label:"Sign",why:"No accepted offer yet — there is nothing to sign."}));
     B.push(abtn({off:1,label:"Assign",why:"Nothing under contract. Assignment comes after signing."}));
   } else if(st==="ready"){
-    B.push(abtn({act:"contact",label:"Ask",sub:"$40 · 1 day"}));
-    B.push(abtn({vc:1,label:"Voice",sub:"live call"}));
+    B.push(abtn({act:"contact",label:"Ask",sub:"$40 contact · 1 day"}));
+    B.push(abtn({vc:1,label:"Voice",sub:"live call · $40 · ~25 min"}));
     B.push(allConf? abtn({off:1,label:"Walk",sub:"confirmed",why:"Every stat is already boots-confirmed. Another walk buys nothing but exercise."})
                   : abtn({boots:1,label:"Walk",sub:"$75 · 1 day",cls:"tealb"}));
     B.push(offerReady? abtn({offer:1,label:"Offer",sub:"offer window",cls:"go"})
@@ -4611,7 +4680,7 @@ function panelHint(p){
 function renderPanel(){
   const p=sel(); const el=$("#panel");
   if(!p){ el.innerHTML="<h2>Pick a house</h2><p class='muted'>Select any house on the floor to work its deal.</p><div class='panelhint'>"+panelHint(null)+"</div>"; return; }
-  let h="<h2>"+p.addr+" <span class='st'>["+stageLabel(p).toUpperCase()+"]</span></h2>";
+  let h="<h2>"+p.addr+" <span class='st'>["+stageLabel(p).toUpperCase()+"]</span>"+srcTagHTML(p)+"</h2>";
   if(p.vacant){
     h+=actionRowHTML(p)
       +"<div class='panelhint'>"+panelHint(p)+"</div>";
@@ -4744,7 +4813,7 @@ function bindPanel(p){
       else if(a==="next"){ const nx=S.props.find(q=>!q.vacant&&q.stage!=="closed"&&q.stage!=="dead"); if(nx){ S.sel=nx.id; S.view="floor"; syncSegs(); } render(); }
     };
   });
-  el.querySelectorAll("[data-vc]").forEach(b=>b.onclick=()=>startVoiceCall(p.id));
+  el.querySelectorAll("[data-vc]").forEach(b=>b.onclick=()=>{ /* every call goes through the phone's ring state machine (fix pass item 6) — the panel Voice button used to jump straight to Begin Call, so presence, no-answers and callbacks never happened on this path */ if(typeof phStartCall==="function"){ phStartCall(p.id); if(typeof phOpen==="function") phOpen("ringing"); } else startVoiceCall(p.id); });
   el.querySelectorAll("[data-offer]").forEach(b=>b.onclick=()=>openOfferModal(p.id));
   el.querySelectorAll("[data-boots]").forEach(b=>b.onclick=()=>actBoots(p.id));
   el.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{
@@ -4851,13 +4920,23 @@ function bindOfferModal(p){
     const v=Math.round(Number(inp.value)||0);
     nl.innerHTML=netLineHTML(p,v);
     let dis=false, msg="";
-    if(v<=0){ dis=true; msg="Enter a price to present. The button stays dead until the step is done — that is the lesson."; ow.innerHTML=""; }
+    /* READINESS = PRESENTABILITY (fix pass item 1): the modal used to say
+       "Ready." for any in-range price while actOffer silently refused the
+       same price on the stat-lock / cool-off gates below — the button
+       looked alive, the submission never happened. The modal now checks
+       the exact gates actOffer enforces, in the same order, so "Ready."
+       always means the present will actually go through. */
+    const lockArv=statLocked(p,"arv"), lockRep=statLocked(p,"repair");
+    const gpU=gatePerson(p); const coolU=Math.max(p.coolUntil||0, gpU.coolUntil||0);
+    if(!lockArv||!lockRep){ dis=true; msg="Not presentable yet — the "+(!lockArv?"value":"")+(!lockArv&&!lockRep?" and ":"")+(!lockRep?"repair":"")+" numbers are still undiscovered. Ask the seller (their numbers, unverified) or send boots on the ground (the truth, $75) — offers run on locked stats only."; ow.innerHTML=""; }
+    else if(coolU>S.day){ dis=true; msg="Not presentable — access through this channel is cut for "+(coolU-S.day)+" more days after patience burned to zero. No offer travels until day "+coolU+"."; ow.innerHTML=""; }
+    else if(v<=0){ dis=true; msg="Enter a price to present. The button stays dead until the step is done — that is the lesson."; ow.innerHTML=""; }
     else if(v>p.arv){ dis=true; msg="Above "+(p.isLand?"land value":"ARV")+" — refused before it is ever presented. No buyer or lender funds past value."; ow.innerHTML="<div class='lesson bad'><b>Refused at the door — above value</b>"+fmt(v)+" is above this property's "+(p.isLand?"land value":"ARV")+" of "+fmt(p.arv)+". No buyer or lender can fund past value, so this offer is never presented. Re-price at or under "+(p.isLand?"land value":"ARV")+".</div>"; }
     else if(v>bestBuyerMax(p)){ msg="Presentable — but above the best buyer max, so it cannot assign at this price."; ow.innerHTML="<div class='lesson'><b>Warning — cannot assign at this price</b>"+fmt(v)+" is above the best buyer max on this map ("+fmt(bestBuyerMax(p))+"). If the seller accepts, wholesaling is dead: fund it yourself (flip or hold) or lose the earnest money.</div>"; }
     else { msg="Ready. Presenting takes a day."; ow.innerHTML=""; }
     pr.disabled=dis; note.textContent=msg;
   };
-  inp.addEventListener("input",upd); upd();
+  inp.addEventListener("input",upd); inp.addEventListener("keyup",upd); inp.addEventListener("change",upd); upd();
   pr.onclick=function(){ actOffer(p.id); };
   const cc=box.querySelector("#offerCancel"); if(cc) cc.onclick=function(){ closeOfferModal(); };
   const om=document.getElementById("offerModal");
@@ -4914,7 +4993,7 @@ function renderOps(){
   if(!p){ ops.innerHTML=tabs; bindTabs(ops); return; }
   let label="Select a house", btns="";
   if(p.vacant){ label="Vacant lot"; btns="<button class='btn primary' id='opMain'>Run Marketing · $300</button>"; }
-  else if(p.stage==="lead"||p.stage==="contacting"){ label=stageLabel(p); btns="<button class='btn primary' id='opMain'>Call Seller · $40</button>"; }
+  else if(p.stage==="lead"||p.stage==="contacting"){ label=stageLabel(p); btns="<button class='btn primary' id='opMain'>Call Seller · $40 contact cost</button>"; }
   else if(p.stage==="ready"){ label="Underwrite"; btns="<button class='btn primary' id='opMain'>Open Offer Window</button>"; }
   else if(p.stage==="accepted"){ label=p.signDeadline? "Paper it — sign by day "+p.signDeadline+" ("+Math.max(0,p.signDeadline-S.day)+"d left)" : "Paper it"; btns="<button class='btn primary' id='opMain'>Set EMD &amp; Clause in Panel</button>"; }
   else if(p.stage==="contracted"){ label="Choose exit by day "+p.deadline; btns="<button class='btn primary' id='opMain'>Pick Exit in Panel</button>"; }
@@ -5764,7 +5843,7 @@ function bindAltPanel(root, p){
     else if(a==="collect") advanceMonth();
     else if(a==="next"){ var nx=S.props.find(function(q){return !q.vacant&&q.stage!=="closed"&&q.stage!=="dead";}); if(nx){ S.sel=nx.id; S.view="floor"; syncSegs(); } render(); }
   }; });
-  root.querySelectorAll("[data-vc]").forEach(function(b){ b.onclick=function(){ startVoiceCall(p.id); }; });
+  root.querySelectorAll("[data-vc]").forEach(function(b){ b.onclick=function(){ if(typeof phStartCall==="function"){ phStartCall(p.id); if(typeof phOpen==="function") phOpen("ringing"); } else startVoiceCall(p.id); }; });
   root.querySelectorAll("[data-offer]").forEach(function(b){ b.onclick=function(){ openOfferModal(p.id); }; });
   root.querySelectorAll("[data-boots]").forEach(function(b){ b.onclick=function(){ actBoots(p.id); }; });
   root.querySelectorAll("[data-more]").forEach(function(b){ b.onclick=function(){
@@ -6308,9 +6387,15 @@ function doSave(slotId, label){
 var saveTimer=null;
 function scheduleAutosave(){
   if(saveTimer) return;
-  saveTimer=setTimeout(function(){ saveTimer=null; try{ doSave((window.__gameMode?__gameMode():"story")+":auto","Autosave"); }catch(e){} },1200);
+  saveTimer=setTimeout(function(){ saveTimer=null; try{ doSave(autoSlotId(),"Autosave"); }catch(e){} },1200);
 }
-setInterval(function(){ try{ if(window.S&&document.getElementById("gameWrap")&&!document.getElementById("gameWrap").classList.contains("hidden")) doSave((window.__gameMode?__gameMode():"story")+":auto","Autosave"); }catch(e){} },20000);
+/* AUTOSAVES ARE KEYED PER MAP + MODE (fix pass item 9): one shared
+   "mode:auto" slot meant entering any other map overwrote the run you
+   were mid-way through somewhere else. Each map keeps its own autosave,
+   so map-hopping never destroys a run and every map resumes where it
+   left off from the Saves list. */
+function autoSlotId(){ return (window.__gameMode?__gameMode():"story")+":"+((window.S&&S.mapId)||"map")+":auto"; }
+setInterval(function(){ try{ if(window.S&&document.getElementById("gameWrap")&&!document.getElementById("gameWrap").classList.contains("hidden")) doSave(autoSlotId(),"Autosave"); }catch(e){} },20000);
 function restoreSave(sv){
   if(!sv) return;
   if(!saveStateReadable(sv)){
@@ -6447,6 +6532,28 @@ function showCompanyCreator(prefill){
 window.__showCompanyCreator=showCompanyCreator;
 /* ---------- saves surface ---------- */
 function fmtTime(ts){ try{ return new Date(ts).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); }catch(e){ return ""; } }
+/* COMPANY VIEW (fix pass item 11): the Company button used to re-open the
+   create-company dialog even with a company on file. With a company, the
+   button opens the company itself — name, mark, where it shows — and
+   re-branding is one explicit step from there. The creator only opens
+   directly when no company exists yet. */
+function showCompanyView(){
+  var co=loadCompany(); if(!co){ showCompanyCreator(null); return; }
+  var mb=document.getElementById("modalBox"); if(!mb) return;
+  var runs=Object.keys(loadSaves()).length;
+  mb.innerHTML="<h2>Your company</h2>"
+    +"<div style='display:flex;justify-content:center;padding:12px 0 6px'>"+logoSVG(co,64)+"</div>"
+    +"<p class='small muted' style='text-align:center'>This name and mark ride the game header, the phone, every contract letterhead and every FOR SALE sign.</p>"
+    +"<div class='lender'><b>"+co.name+"</b><br><span class='terms'>Mark: "+((MARKS[co.mark]||{}).label||co.mark||"Roofline")+" · "+runs+" saved run"+(runs===1?"":"s")+" on this device</span></div>"
+    +"<div style='display:flex;gap:8px;margin-top:12px;flex-wrap:wrap'><button class='btn teal' id='cvEdit'>Re-brand / edit</button><button class='btn' id='cvClose'>Close</button></div>";
+  document.getElementById("modal").classList.add("open");
+  var ed=document.getElementById("cvEdit"); if(ed) ed.onclick=function(){ document.getElementById("modal").classList.remove("open"); showCompanyCreator(loadCompany()); };
+  var cl=document.getElementById("cvClose"); if(cl) cl.onclick=function(){ document.getElementById("modal").classList.remove("open"); };
+}
+window.__showCompanyView=showCompanyView;
+function openCompany(){
+  if(loadCompany()) showCompanyView(); else showCompanyCreator(null);
+}
 function showSaves(){
   var mb=document.getElementById("modalBox"); if(!mb) return;
   var all=loadSaves();
@@ -6477,7 +6584,7 @@ function showSaves(){
     showCompanyCreator(loadCompany());
     if(typeof showSelect==="function") showSelect();
   };
-  var cp=document.getElementById("svCompany"); if(cp) cp.onclick=function(){ document.getElementById("modal").classList.remove("open"); showCompanyCreator(loadCompany()); };
+  var cp=document.getElementById("svCompany"); if(cp) cp.onclick=function(){ document.getElementById("modal").classList.remove("open"); openCompany(); };
   var cl=document.getElementById("svClose"); if(cl) cl.onclick=function(){ document.getElementById("modal").classList.remove("open"); };
 }
 window.__showSaves=showSaves;
@@ -6488,7 +6595,7 @@ function addSaveChrome(){
     var b=document.createElement("button"); b.className="btn small"; b.id="btnSaves"; b.textContent="💾 Saves";
     b.onclick=function(){ showSaves(); }; ctl.appendChild(b);
     var c=document.createElement("button"); c.className="btn small"; c.id="btnCompany"; c.textContent="Company";
-    c.onclick=function(){ showCompanyCreator(loadCompany()); }; ctl.appendChild(c);
+    c.onclick=function(){ openCompany(); }; ctl.appendChild(c);
   }
   var pk=document.querySelector(".picker-settings");
   if(pk&&!document.getElementById("btnSavesPicker")){
@@ -6700,7 +6807,7 @@ function finExpenseLines(){
   function line(key,label,amount){ L.push({key:key, label:label, amount:amount, muted:!!F.muted[key]}); }
   line("software","Software — CRM & tools stack",FIN_TGT.software);
   line("phoneBase","Phone — base line",FIN_TGT.phoneBase);
-  line("phoneUse","Phone — usage, "+m.calls+" calls · "+m.texts+" texts", m.calls*FIN_TGT.phonePerCall + m.texts*FIN_TGT.phonePerText);
+  line("phoneUse","Phone line — usage ("+m.calls+" calls × $2 · "+m.texts+" texts × $1)", m.calls*FIN_TGT.phonePerCall + m.texts*FIN_TGT.phonePerText);
   line("rent","Rent & internet — your office",FIN_TGT.rentNet);
   line("presence","Market presence — "+act.length+" active neighborhood"+(act.length===1?"":"s")+" × "+fmt(FIN_TGT.presence), act.length*FIN_TGT.presence);
   if(finSvcOn("va")) line("svc:va","Virtual Assistant",FIN_TGT.va.cost);
@@ -6922,7 +7029,7 @@ function renderFinancials(){
     +"<tr><td>Assignment fees collected</td><td class='num'>"+fmt(F.m.assignFees)+"</td></tr>"
     +"<tr><td>Flip &amp; hold sale profits</td><td class='num'>"+fmt(F.m.saleProfits)+"</td></tr>"
     +"<tr><td>Net rental cash flow (holds)</td><td class='num'>"+fmt(F.m.rentNet)+"</td></tr>"
-    +"<tr><td>Phone usage so far — "+F.m.calls+" calls · "+F.m.texts+" texts</td><td class='num'>"+fmt(F.m.calls*FIN_TGT.phonePerCall+F.m.texts*FIN_TGT.phonePerText)+"</td></tr>"
+    +"<tr><td>Phone-line usage so far — "+F.m.calls+" calls × $2 · "+F.m.texts+" texts × $1 (bills monthly; the $40 contact cost is separate)</td><td class='num'>"+fmt(F.m.calls*FIN_TGT.phonePerCall+F.m.texts*FIN_TGT.phonePerText)+"</td></tr>"
     +"<tr class='tot'><td>Projected overhead at close</td><td class='num'>"+fmt(projPosted)+"</td></tr>"
     +"<tr class='tot "+(projIncome-projPosted>=0?"netpos":"netneg")+"'><td>Projected net</td><td class='num'>"+(projIncome-projPosted>=0?"+":"")+fmt(projIncome-projPosted)+"</td></tr></table>"
     +"<table class='stmt' style='margin-top:6px'>"+lines.map(function(l){
@@ -7178,7 +7285,7 @@ function phRender(){
       +"<button class='ph-app' data-app='contacts'><span class='ic'>👥</span>Contacts</button>"
       +"<button class='ph-app' data-app='calllog'><span class='ic'>🕘</span>Call log</button>"
       +"</div>"
-      +"<p class='ph-honest'>Everyone in this phone is simulated. Nobody real is on the other end.<br>Calls $2 · Texts $1 · Email free — billed on the Financials phone line.</p>";
+      +"<p class='ph-honest'>Everyone in this phone is simulated. Nobody real is on the other end.<br>Phone-line usage: $2 a call · $1 a text · email free — billed monthly in Financials. The $40 contact cost on a property Call is separate — that is the contact, this is the line.</p>";
   }
   else if(phUI.app==="calls"||phUI.app==="calllog") phRenderCalls(scr);
   else if(phUI.app==="contacts") phRenderContacts(scr);
@@ -7199,7 +7306,7 @@ function phEntryCard(e){
     +(e.person? meterHTML("Rapport",e.person.rapport,"#2ea88d")+meterHTML("Patience",e.person.patience,"#d9a92c"):"")
     +"<div class='ph-chips'>"+chip("Call",ch.call)+chip("Text",ch.sms)+chip("Email",ch.email)+chip("DM",ch.dm)+"</div>"
     +"<div class='ph-acts'>"
-    +(ch.call.ok&&e.propId? "<button class='ph-btn' data-call='"+e.propId+"'>Call</button>":"")
+    +(ch.call.ok&&e.propId? "<button class='ph-btn' data-call='"+e.propId+"' data-callperson='"+e.key+"'>Call</button>":"")
     +(ch.sms.ok? "<button class='ph-btn sms' data-text='"+e.key+"'>Text</button>":"")
     +(ch.email.ok? "<button class='ph-btn mail' data-emailto='"+e.key+"'>Email</button>":"")
     +(ch.dm.ok? "<button class='ph-btn dm' data-dm='"+e.key+"'>DM</button>":"")
@@ -7210,7 +7317,7 @@ function phEntryCard(e){
   return h;
 }
 function phBindCards(scr){
-  scr.querySelectorAll("[data-call]").forEach(function(b){ b.onclick=function(){ phStartCall(Number(b.dataset.call)); }; });
+  scr.querySelectorAll("[data-call]").forEach(function(b){ b.onclick=function(){ phStartCall(Number(b.dataset.call), b.dataset.callperson||null); }; });
   scr.querySelectorAll("[data-text]").forEach(function(b){ b.onclick=function(){ phUI.app="smsThread"; phUI.key=b.dataset.text; phRender(); }; });
   scr.querySelectorAll("[data-emailto]").forEach(function(b){ b.onclick=function(){ phOpenEmailFor(b.dataset.emailto); }; });
   scr.querySelectorAll("[data-dm]").forEach(function(b){ b.onclick=function(){ phUI.app="smsThread"; phUI.key=b.dataset.dm; phRender(); }; });
@@ -7243,16 +7350,19 @@ function phLogHTML(){
 }
 /* --- the call itself: ringing screen in the phone, then the Voice Call --- */
 var phRing=null;
-function phStartCall(propId){
+function phStartCall(propId, personKey){
   var p=prop(propId); if(!p) return;
-  var per=gatePerson(p);
-  phRing={propId:propId, name:per.name, role:per.role, addr:p.addr};
+  /* ROW-TO-PERSON BINDING (fix pass item 7): a list row dials the person
+     the row names. The entry's person key rides along; without one, the
+     property's gate person is the default, as before. */
+  var per=(personKey&&typeof S!=="undefined"&&S&&S.people&&S.people[personKey])?S.people[personKey]:gatePerson(p);
+  phRing={propId:propId, personKey:per.key, name:per.name, role:per.role, addr:p.addr};
   phUI.app="ringing"; phRender();
   phRing.timer=setTimeout(function(){
     if(!phRing) return;
-    var id=phRing.propId; phRing=null;
+    var id=phRing.propId, pk=phRing.personKey; phRing=null;
     phClose();
-    startVoiceCall(id); /* the existing engine — personality, scoring, outcomes unchanged */
+    startVoiceCall(id, pk); /* the existing engine — personality, scoring, outcomes unchanged */
   }, 1500);
 }
 function phRenderRinging(scr){
@@ -7304,7 +7414,7 @@ function phRenderSmsThread(scr){
   var p=t.propId?prop(t.propId):null;
   var cold=p&&(p.stage==="dead");
   scr.innerHTML=phStatusBar()+phHead(t.name)
-    +"<p class='ph-sub' style='margin:0 0 4px'>"+t.role+(p?" · "+p.addr:"")+" · Texts bill $1 each on the phone line</p>"
+    +"<p class='ph-sub' style='margin:0 0 4px'>"+t.role+(p?" · "+p.addr:"")+" · Texts bill $1 each in monthly phone-line usage</p>"
     +"<div class='ph-thread'>"+(t.msgs.length? t.msgs.map(function(m){ return "<div class='ph-msg "+m.from+"'>"+m.text+"<span class='wh'>Day "+m.day+"</span></div>"; }).join("") : "<p class='ph-empty'>No messages yet. First text starts the thread — keep it human.</p>")+"</div>"
     +(t.dead||cold? "<p class='ph-empty'>This thread went cold — they stopped replying. The property record shows where the deal stands.</p>"
       : "<div class='ph-opts'>"+SMS_OPTS.map(function(o,i){ return "<button class='ph-opt' data-sms='"+i+"'>"+o.text+"</button>"; }).join("")+"</div>");
@@ -8127,6 +8237,11 @@ function clockTick(){
     var step=Math.max(2, Math.ceil(diff/5))*(clockState.paused?0:clockState.speed);
     clockState.disp=Math.min(clockState.goal, clockState.disp+step);
   }
+  /* the clock NEVER runs backwards (fix pass item 10): whatever re-anchors
+     the goal — a day sweep, a restore, a call — the displayed minute can
+     only hold or advance */
+  if(clockState._floor==null||clockState.disp>clockState._floor) clockState._floor=clockState.disp;
+  if(clockState.disp<clockState._floor) clockState.disp=clockState._floor;
   var ph=window.__clockPhase();
   if(ph!==clockState.lastPhase){ clockState.lastPhase=ph; if(typeof applyDayNight==="function") applyDayNight(); }
   clockRenderText();
@@ -8139,6 +8254,18 @@ advanceDays=function(n){
   clockState.idle=0;
   var F=finEnsure(); if(F) clockState.goal=F.gday*1440+480; /* sweep through the evening into next morning */
   wxDistress();
+};
+/* minutes-level advance for timed actions (a voice call states 25 minutes
+   on its start screen and score card): display, goal and idle move
+   together so the easing never pulls the reading back down afterwards,
+   and the advance is capped at the end of the working day — a call can
+   never roll the date over */
+window.advanceClockMinutes=function(n){
+  if(!clockState.started) return;
+  var add=Math.max(0, Math.min(n, 959-clockState.idle));
+  if(add<=0) return;
+  clockState.idle+=add; clockState.disp+=add; clockState.goal+=add;
+  clockTick();
 };
 function clockRenderText(){
   /* the phone reads the SAME live clock (defect fix): clockTick runs this
@@ -8210,7 +8337,7 @@ wxEnsure();
 /* ---------- RES-0042 LIVE COMMS ---------- */
 .nt-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
 .nt-dot.online{background:#35c26e}.nt-dot.busy{background:#e0a92e}.nt-dot.offline{background:#b3372c}
-.nt-pres{margin-top:3px}
+.nt-pres{margin-top:3px;font-weight:600;color:var(--ink2,#c9d6e2)}
 .ph-typing{align-self:flex-start;background:rgba(255,255,255,.1);border-radius:15px;border-bottom-left-radius:4px;padding:10px 13px;display:flex;gap:4px}
 .ph-typing i{width:6px;height:6px;border-radius:50%;background:#c9d6e2;display:block;animation:ntTy 1.1s ease-in-out infinite}
 .ph-typing i:nth-child(2){animation-delay:.18s}.ph-typing i:nth-child(3){animation-delay:.36s}
@@ -8302,6 +8429,13 @@ function ntEntryTraits(e){
   if(!e) return null;
   if(e.person) return ntTraits(e.person.key, e.person);
   if(e.kind==="socio"&&e.socio) return ntTraits("socio:"+e.socio.lid, null);
+  /* buyers and lenders carry no person record, so they used to render
+     with NO presence at all (fix pass item 2): their timing personality
+     lives in the phone's own trait store, keyed by the entry key — the
+     same fallback SocioSocial contacts already used — so every contact
+     shows a presence state and answer hours, in the list and in their
+     thread headers alike */
+  if(e.key) return ntTraits("entry:"+e.key, null);
   return null;
 }
 function ntNowHour(){
@@ -8464,7 +8598,12 @@ function ntMemLine(per){
   if(!unused.length) return "";
   var rank={ promise:4, claim:3, npc:2, gap:1 };
   unused.sort(function(a,b){ return (rank[b.kind]||0)-(rank[a.kind]||0); });
-  var f=unused[0]; f.used=true;
+  /* the fact is NOT consumed here (fix pass item 4): picking the line at
+     call-open used to burn it even when the player never began the call,
+     so the memory silently never fired. It is marked used only when the
+     line is actually shown on screen or spoken — see the renderVC hook
+     and ntSpeakNow. */
+  var f=unused[0]; ntMemLine.fact=f;
   if(f.kind==="promise") return "Before anything — last time, "+f.text.charAt(0).toLowerCase()+f.text.slice(1)+" I wrote it down. Still true?";
   if(f.kind==="claim") return "Last time we talked, "+f.text.charAt(0).toLowerCase()+f.text.slice(1)+" I haven't forgotten that. So — straight answers today.";
   if(f.kind==="npc") return "You were straight with me last time. That's why I picked up.";
@@ -8494,10 +8633,10 @@ function ntLogCall(entry){
   P.log.unshift(entry);
   if(P.log.length>20) P.log.pop();
 }
-function ntScheduleCallback(propId, why){
+function ntScheduleCallback(propId, why, personKey){
   var P=phEnsure(); if(!P) return;
   var delay=30000+Math.random()*45000;   /* later the same day, game-scaled */
-  P.pending.push({ kind:"callback", propId:propId, why:why, due:S.day+365, day0:S.day, rt:{ at:Date.now()+delay } });
+  P.pending.push({ kind:"callback", propId:propId, personKey:personKey||null, why:why, due:S.day+365, day0:S.day, rt:{ at:Date.now()+delay } });
 }
 function ntScheduleTextIn(contactKey, text){
   var P=phEnsure(); if(!P) return;
@@ -8509,14 +8648,33 @@ function ntContactKeyForProp(propId){
   for(var i=0;i<list.length;i++){ if(list[i].propId===propId&&(list[i].kind==="seller"||list[i].kind==="agent"||list[i].kind==="broker")) return list[i].key; }
   return null;
 }
+/* putting the phone away mid-ring IS hanging up (fix pass item 6): it
+   writes the same cancelled entry the End call button writes, and stops
+   the ring — a ringing call used to vanish without a trace this way */
+var _ntPhClose=phClose;
+phClose=function(){
+  if(typeof phRing!=="undefined"&&phRing&&(phRing.state==="dialing"||phRing.state==="ringing"||phRing.state==="busy")){
+    if(phRing.timer) clearTimeout(phRing.timer);
+    try{ ntLogCall({ day:S.day, name:phRing.name, addr:phRing.addr, type:"cancelled", outcome:"You put the phone away before they answered" }); }catch(e){}
+    phRing=null; paEndClick();
+  }
+  _ntPhClose();
+};
+/* the phone's home bar was bound to the original phClose by direct
+   function reference at parse time, so it would bypass the wrapper
+   above — rebind it through the wrapper */
+(function(){ var hb=document.getElementById("phoneHomeBtn"); if(hb){ hb.removeEventListener("click", _ntPhClose); hb.addEventListener("click", function(){ phClose(); }); } })();
 var _ntPhStartCall=phStartCall;
-phStartCall=function(propId){
+phStartCall=function(propId, personKey){
   var p=prop(propId); if(!p) return;
-  var per=gatePerson(p);
+  /* the row dials the person it names (fix pass item 7): presence, answer
+     odds, the ring screen, the log and any callback all belong to the
+     dialed person, not silently to the property's gate */
+  var per=(personKey&&S.people&&S.people[personKey])?S.people[personKey]:gatePerson(p);
   var tr=ntTraits(per.key, per);
   var pres=ntPresence(per.key, tr);
   var seq=++ntRingSeq;
-  phRing={ propId:propId, name:per.name, role:per.role, addr:p.addr, state:"dialing", rings:0, seq:seq };
+  phRing={ propId:propId, personKey:per.key, name:per.name, role:per.role, addr:p.addr, state:"dialing", rings:0, seq:seq };
   phUI.app="ringing"; phRender();
   paInit(); if(PA.ctx&&PA.ctx.state==="suspended") PA.ctx.resume();
   paDialNumber("5550"+String(100+(propId*37)%900));
@@ -8534,8 +8692,8 @@ phStartCall=function(propId){
     }
     if(phRing.state==="ringing"){
       if(outcome==="answered"&&phRing.rings>=answerAfter){
-        var id=phRing.propId; phRing=null; paEndClick();
-        phClose(); startVoiceCall(id); return;
+        var id=phRing.propId, pk2=phRing.personKey; phRing=null; paEndClick();
+        phClose(); startVoiceCall(id, pk2); return;
       }
       if(outcome==="busy"&&phRing.rings>=1){
         phRing.state="busy"; paBusy(); phRender();
@@ -8551,18 +8709,19 @@ phStartCall=function(propId){
 };
 function ntFinishRing(seq, outcome){
   if(!phRing||phRing.seq!==seq) return;
-  var propId=phRing.propId, per=gatePerson(prop(propId));
+  var propId=phRing.propId, pkF=phRing.personKey;
+  var per=(pkF&&S.people&&S.people[pkF])?S.people[pkF]:gatePerson(prop(propId));
   phRing=null; paEndClick();
-  var ck=ntContactKeyForProp(propId);
+  var ck=pkF||ntContactKeyForProp(propId);
   if(outcome==="noanswer"){
     ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"missed-out", outcome:"No answer — your missed call is on their phone now" });
     ntNotify("📞 No answer — "+per.name, "They didn't pick up. The missed call is in the log; people usually call back a number they recognise.");
-    if(Math.random()<0.65) ntScheduleCallback(propId, "missed");
+    if(Math.random()<0.65) ntScheduleCallback(propId, "missed", pkF);
     else if(ck) ntScheduleTextIn(ck, "Saw your missed call — what's this about?");
   } else if(outcome==="busy"){
     ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"busy", outcome:"Busy signal — they were on another call" });
     ntNotify("📞 Busy — "+per.name, "Line was busy. They tend to ring back when they clear — watch the phone.");
-    if(Math.random()<0.8) ntScheduleCallback(propId, "busy");
+    if(Math.random()<0.8) ntScheduleCallback(propId, "busy", pkF);
   } else if(outcome==="declined"){
     ntLogCall({ day:S.day, name:per.name, addr:prop(propId).addr, type:"declined", outcome:"Declined — they saw it ring and let it go" });
     ntNotify("📞 Declined — "+per.name, "They let it ring out on purpose. A text lands softer than a second call right now.");
@@ -8575,7 +8734,7 @@ var _ntPhRenderRinging=phRenderRinging;
 phRenderRinging=function(scr){
   if(!phRing){ scr.innerHTML=phStatusBar()+phHead("Calls"); return; }
   var per=null, tr=null, pres=null;
-  try{ var pp=prop(phRing.propId); if(pp){ per=gatePerson(pp); tr=ntTraits(per.key, per); pres=ntPresence(per.key, tr); } }catch(e){}
+  try{ var pp=prop(phRing.propId); if(pp){ per=(phRing.personKey&&S.people&&S.people[phRing.personKey])?S.people[phRing.personKey]:gatePerson(pp); tr=ntTraits(per.key, per); pres=ntPresence(per.key, tr); } }catch(e){}
   var stateLine= phRing.state==="dialing" ? "Dialing…"
     : phRing.state==="busy" ? "Busy — on another call"
     : "Ringing… ("+phRing.rings+")";
@@ -8611,8 +8770,8 @@ phLogHTML=function(){
 function ntFireCallback(job){
   var P=phEnsure(); if(!P) return;
   var p=prop(job.propId); if(!p) return;
-  var per=gatePerson(p);
-  P.incoming={ propId:job.propId, name:per.name, role:per.role, addr:p.addr, at:Date.now() };
+  var per=(job.personKey&&S.people&&S.people[job.personKey])?S.people[job.personKey]:gatePerson(p);
+  P.incoming={ propId:job.propId, personKey:per.key, name:per.name, role:per.role, addr:p.addr, at:Date.now() };
   P.badges.calls=1;
   paChime();
   ntNotify("📲 Callback — "+per.name+" is calling you back", "They returned your call. Open the Phone to answer — it rings for a short while, then it's a missed call in the log.", true);
@@ -8621,8 +8780,8 @@ function ntFireCallback(job){
 }
 function ntAnswerIncoming(){
   var P=phEnsure(); if(!P||!P.incoming) return;
-  var id=P.incoming.propId; P.incoming=null; P.badges.calls=0;
-  phClose(); startVoiceCall(id);
+  var id=P.incoming.propId, pkA=P.incoming.personKey||null; P.incoming=null; P.badges.calls=0;
+  phClose(); startVoiceCall(id, pkA);
 }
 function ntDeclineIncoming(){
   var P=phEnsure(); if(!P||!P.incoming) return;
@@ -8688,7 +8847,10 @@ phEntryCard=function(e){
   var h=_ntPhEntryCard(e);
   var tr=ntEntryTraits(e);
   if(tr){
-    var key=e.person?e.person.key:("socio:"+(e.socio?e.socio.lid:""));
+    /* one presence key per person, the same in the list and in their
+       thread headers: the entry key IS the person key for sellers,
+       agents and brokers, and the contact key for everyone else */
+    var key=e.key||(e.person?e.person.key:("socio:"+(e.socio?e.socio.lid:"")));
     var pres=ntPresence(key, tr);
     var line="<div class='ph-sub nt-pres'><span class='nt-dot "+pres.state+"'></span>"+pres.label+" · Usually answers "+ntHoursLabel(tr)
       +(tr.receipts?"":" · Read receipts off")+"</div>";
@@ -8767,20 +8929,36 @@ phSendSms=function(key, optIdx){
     mine.st="sent";
     var tr=per?ntTraits(per.key, per):ntGenTraits(key);
     var pres=per?ntPresence(per.key, tr):{ state:"online" };
-    if(pres.state!=="offline") ntMarkDelivered(mine, tr);
+    /* delivery is the PHONE network's job, not the person's (fix pass
+       item 3): an offline person's phone still receives the text, so the
+       tick always advances sent → delivered. Read still waits for the
+       person (and their receipts setting) when the reply lands. */
+    ntMarkDelivered(mine, tr);
     /* fact memory: a coax text is a written promise */
     if(per&&SMS_OPTS[optIdx]&&SMS_OPTS[optIdx].tag==="coax") ntFact(per, "promise", "You promised a specific next step with a real number in it, by text.");
     if(per){ per.pendingGap=gapDays; per.lastDay=S.day; }
-    /* real-time appointment for the reply */
+    /* real-time appointment for the reply — for EVERY presence state.
+       Offline used to mean no appointment at all: the reply fell back to
+       the legacy day job and arrived a full game day later as one bubble,
+       with no typing dots and ticks that never moved. An offline person
+       now answers on the after-a-silence tier, capped so the reply, the
+       typing window and the burst split all happen in this session. */
     var job=null;
     for(var i=P.pending.length-1;i>=0;i--){ if(P.pending[i].kind==="sms"&&P.pending[i].key===key){ job=P.pending[i]; break; } }
-    if(job&&pres.state!=="offline"){
+    if(job){
       var ms=ntReplyDelayMs(tr, gapDays, pres.state, idleSec);
+      if(pres.state==="offline"){
+        ms=ntReplyDelayMs(tr, Math.max(gapDays,1), pres.state, idleSec);
+        if(ms<=0) ms=90000;
+        ms=Math.min(ms, 100000);
+      }
       if(ms>0){
         job.rt={ at:Date.now()+ms, typeDur:ntTypingMs(46, tr), abort:(Math.random()<0.15) };
         job.gap=gapDays; job.ntKey=key;
-      }
-    } else if(job){ job.gap=gapDays; job.ntKey=key; }
+      } else { job.gap=gapDays; job.ntKey=key; }
+    }
+    /* paint the Sent tick now, not on the next incidental render */
+    if(!document.getElementById("phoneOverlay").classList.contains("hidden")&&phUI.app==="smsThread"&&phUI.key===key) phRender();
   }
   phSyncBadges();
 };
@@ -9026,7 +9204,7 @@ function ntSpeakNow(text){
     if(!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     var speakText=text;
-    if(typeof VC!=="undefined"&&VC&&VC.memLine&&!VC.memSpoken){ speakText=VC.memLine+" "+text; VC.memSpoken=true; }
+    if(typeof VC!=="undefined"&&VC&&VC.memLine&&!VC.memSpoken){ speakText=VC.memLine+" "+text; VC.memSpoken=true; if(VC.memFact) VC.memFact.used=true; }
     var u=new SpeechSynthesisUtterance(speakText);
     var tr=null;
     if(typeof VC!=="undefined"&&VC&&VC.perKey&&typeof S!=="undefined"&&S&&S.people&&S.people[VC.perKey]) tr=ntTraits(VC.perKey, S.people[VC.perKey]);
@@ -9096,14 +9274,15 @@ function ntArmIdle(){
 }
 /* call open: memory line chosen, room tone starts, contact day stamped */
 var _ntStartVoiceCall=startVoiceCall;
-startVoiceCall=function(id){
-  _ntStartVoiceCall(id);
+startVoiceCall=function(id, personKey){
+  _ntStartVoiceCall(id, personKey);
   if(typeof VC==="undefined"||!VC) return;
   var p=prop(id); if(!p) return;
-  var per=gatePerson(p);
+  var per=vcPerson(p);
   var gapDays=(per.lastDay!=null)?(S.day-per.lastDay):0;
   if(gapDays>=7) ntFact(per, "gap", "You went silent for over a week.");
   VC.memLine=ntMemLine(per);
+  VC.memFact=ntMemLine.fact||null; ntMemLine.fact=null;
   VC.memSpoken=false; VC.idleStage=0; VC.picks=[];
   per.lastDay=S.day;
   var tr=ntTraits(per.key, per);
@@ -9118,7 +9297,7 @@ renderVC=function(phase){
   var box=document.getElementById("vcBox"); if(!box) return;
   var lineEl=box.querySelector(".vc-line");
   if(lineEl){
-    if(VC.turn===0&&VC.memLine&&!VC.memShown){ VC.memShown=true; var m=document.createElement("span"); m.className="vc-mem"; m.textContent=VC.memLine+" "; lineEl.insertBefore(m, lineEl.childNodes[1]||null); }
+    if(VC.turn===0&&VC.memLine&&!VC.memShown){ VC.memShown=true; if(VC.memFact) VC.memFact.used=true; var m=document.createElement("span"); m.className="vc-mem"; m.textContent=VC.memLine+" "; lineEl.insertBefore(m, lineEl.childNodes[1]||null); }
     if(VC.cutLine){ var c=document.createElement("span"); c.className="vc-reaction"; c.textContent=VC.cutLine+" "; lineEl.insertBefore(c, lineEl.childNodes[1]||null); VC.cutLine=null; }
   }
   ntArmIdle();
@@ -9135,7 +9314,7 @@ vcChoose=function(idx){
     if(c){
       VC.picks=VC.picks||[];
       VC.picks.push({ turn:VC.turn, tag:c.tag, say:c.say, text:c.text });
-      var p=prop(VC.propId), per=gatePerson(p);
+      var p=prop(VC.propId), per=vcPerson(p);
       if(c.tag==="coax"&&VC.turn===1) ntFact(per, "promise", "You promised proof of funds today and a 14-day close.");
       if(c.tag==="lie") ntFact(per, "claim", "You claimed to be the end buyer — all cash, just you.");
       if(c.tag==="coax"&&VC.turn===1) ntFact(per, "npc", "They asked outright whether you assign the contract to another buyer.");
@@ -9199,7 +9378,7 @@ vcFinish=function(summary, success, turnedSay){
   try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
   NT.speaking=false;
   if(residue){
-    if(residue.kind==="callback") ntScheduleCallback(residue.propId, "residue");
+    if(residue.kind==="callback") ntScheduleCallback(residue.propId, "residue", wasVC?wasVC.perKey:null);
     else if(residue.key) ntScheduleTextIn(residue.key, residue.text);
   }
   if(!tech) return;
@@ -9222,7 +9401,13 @@ vcFinish=function(summary, success, turnedSay){
     +(tech.gain? "<div class='sc-quote'><b>Biggest gain — your line</b>“"+tech.gain.say+"”</div>" : "<div class='sc-quote'><b>Biggest gain</b>No line clearly landed this call.</div>")
     +(tech.burn? "<div class='sc-quote'><b>Biggest burn — your line</b>“"+tech.burn.say+"”</div>" : "<div class='sc-quote'><b>Biggest burn</b>Nothing burned. Flat is its own problem, but it isn't a burn.</div>")
     +"<p class='small muted' style='margin:6px 0 0'>One thing to try next call: "+(tech.burn? "cut the line that burned — specifics and honesty are what move skeptics." : tech.gain? "open with the move that landed, sooner." : "ask one more question before you pitch — discovery is the cheapest rapport there is.")+"</p>";
-  doneBtn.parentNode.insertBefore(div, doneBtn);
+  /* PLACEMENT (fix pass item 5): the split card used to be appended at the
+     very end of the old narrative card, under What landed / What burned,
+     so the post-call flow still read as the old single card. It now leads
+     the card — verdict and technique first, the narrative detail below. */
+  var anchor=box.querySelector(".vc-line");
+  if(anchor&&anchor.parentNode) anchor.parentNode.insertBefore(div, anchor.nextSibling);
+  else doneBtn.parentNode.insertBefore(div, doneBtn);
 };
 </script>
 <script>
