@@ -1242,6 +1242,33 @@ function arterialNodes(pk){
   return nodes;
 }
 function nearestNodeDist(nodes,u,v){ let d=1e18; (nodes||[]).forEach(function(n){ d=Math.min(d,Math.hypot(n[0]-u,n[1]-v)); }); return d; }
+/* CLAYTON CORE ANCHOR (targeted fix, Dec 31, 2026). ROOT CAUSE of the
+   missing downtown: arterialNodes() only counts a crossing when it falls
+   strictly INSIDE both road segments (t,u in 0.02..0.98), but Clayton's
+   OSM ways are chopped into short segments that meet at shared ENDPOINTS
+   (T-joins at vertices), so arterialNodes(clayton) returns ZERO nodes.
+   nearestNodeDist then returns 1e18 for every building, and every
+   node-keyed classification — TOWER and COMMERCIAL alike — silently never
+   fires: the core's big footprints fall through to the LARGE slab clamp
+   (1.9–3.2 world units, the flat-roofed 2–3 storey block seen live at
+   Forsyth x Hanley) and everything else becomes houses. The pocket data
+   itself is NOT missing the core: 42 amb footprints include the large
+   downtown floorplates. So instead of the segment-crossing test, the
+   Clayton anchor is derived from the pocket's own vertices: the vertex
+   shared by a class>=2.4 road (Forsyth Blvd) and a class>=3 road
+   (N Hanley Rd), nearest the pocket's "Forsyth Boulevard" name point.
+   On the shipped data that vertex is pocket (500,499) — the real
+   Forsyth x Hanley corner. Clayton-only: no other pocket's node set,
+   classification or fabric is touched. */
+function claytonCoreAnchor(pk){
+  if(!pk||!pk.roads) return null;
+  const hi=[], md=[];
+  pk.roads.forEach(function(r){ const a=r[1]; for(let i=0;i+1<a.length;i+=2){ const p=[a[i],a[i+1]]; if(r[0]>=3) hi.push(p); else if(r[0]>=2.4) md.push(p); } });
+  let namePt=null; (pk.names||[]).forEach(function(n){ if(/forsyth/i.test(n[0])) namePt=[n[1],n[2]]; });
+  let best=null, bestScore=1e18;
+  md.forEach(function(m){ hi.forEach(function(h){ if(Math.hypot(m[0]-h[0],m[1]-h[1])<3){ const score=namePt?Math.hypot(m[0]-namePt[0],m[1]-namePt[1]):0; if(score<bestScore){ bestScore=score; best=m; } } }); });
+  return best||namePt;
+}
 function pointInPoly(u,v,poly){ /* flat [x,y,...] pocket coords */
   let inside=false;
   for(let i=0,j=poly.length-2;i<poly.length;j=i,i+=2){
@@ -3015,6 +3042,14 @@ function buildPocketLayer(){
   const _unitBox=new THREE.BoxGeometry(1,1,1); _unitBox.translate(0,0.5,0);
   const _ambRnd=seededRand(seedFor(nb.id+"|amb"));
   const _ambNodes=arterialNodes(pk); /* signature intersections for this pocket, computed once */
+  const _coreAnchor=(nb.id==="clayton")?claytonCoreAnchor(pk):null; /* Forsyth x Hanley vertex; see claytonCoreAnchor for why arterialNodes cannot see it */
+  /* Clayton tower glass: the texture system's curtain-wall glass, re-tiled
+     vertically so the pane grid reads at tower scale (the stock glass
+     texture tiles 1x1 for house windows). Three tints so the cluster does
+     not read as one extruded block repeated. */
+  const _glassMat=function(rx,ry,tint){ const gt=new THREE.CanvasTexture(TEXC.glass.image); gt.wrapS=gt.wrapT=THREE.RepeatWrapping; gt.repeat.set(rx,ry); gt.anisotropy=4; return new THREE.MeshStandardMaterial({map:gt, color:tint, roughness:.26, metalness:.32}); };
+  const towerMats=[_glassMat(2,7,0xd9e8f4), _glassMat(3,9,0xaec9de), _glassMat(2,5,0xc6d9ea)];
+  const midMats=[_glassMat(2,3,0xc6d9ea), new THREE.MeshStandardMaterial({map:TEXC.concrete, color:0xd8d5cc, roughness:.8}), new THREE.MeshStandardMaterial({map:TEXC.stone, color:0xffffff, roughness:.85})];
   let _bankGrp=null, _bankDist=1e9, _bankDims=null;
   pk.amb.forEach(function(b,bi){
     const wdt=Math.max(0.55, b[2]/1000*pw.w), dep=Math.max(0.55, b[3]/1000*pw.h);
@@ -3039,25 +3074,42 @@ function buildPocketLayer(){
          footprint area (the pocket carries no level tags, so footprint
          scale is the honest proxy the audit prescribed), with a
          setback crown. Clayton stops reading as a suburb.
+         TARGETED FIX (Dec 31, 2026): the tower test keyed off _nd, the
+         arterialNodes distance — but Clayton's node set is EMPTY (its
+         roads join at endpoints, which arterialNodes rejects; see
+         claytonCoreAnchor), so _nd was 1e18 and no footprint ever
+         classified as a tower. Towers and the step-down ring now key
+         off _cd, distance to the Forsyth x Hanley anchor vertex:
+         inside 240 pocket units a large footprint is a TOWER of
+         8–24 storeys (0.68 world units per storey at this game's
+         scale) in curtain-wall glass, taller nearer the corner and
+         on bigger floorplates — the real core's massing (Centene /
+         Plaza-scale towers at the intersection); 240–430 units out,
+         large footprints step down as 5–10 storey MID-RISE offices;
+         beyond that the fabric falls back to houses untouched.
        · HOUSE — everything else keeps the previous varied house form.
        All of it stays non-interactive: nothing here touches pickables. */
     const _nodes=_ambNodes, _nd=nearestNodeDist(_nodes,b[0],b[1]);
     const _area=wdt*dep, _long=Math.max(wdt,dep);
-    const _isTower=(nb.id==="clayton"&&_nd<300&&_area>7);
-    const _isLarge=(!_isTower&&(_long>5.5||_area>16));
+    const _cd=_coreAnchor?Math.hypot(b[0]-_coreAnchor[0],b[1]-_coreAnchor[1]):_nd;
+    const _isTower=(nb.id==="clayton"&&_cd<240&&_area>7);
+    const _isMid=(nb.id==="clayton"&&!_isTower&&_cd<430&&_area>10);
+    const _isLarge=(!_isTower&&!_isMid&&(_long>5.5||_area>16));
     const _isCommercial=(!_isTower&&(_nd<125||(nb.id==="east-nashville"&&bi%3===0)));
     let bh=clamp(Math.min(wdt,dep)*(0.5+_ambRnd()*0.35),0.85,2.7)*(_ambRnd()<0.22?1.55:1);
     if(_isCommercial) bh=Math.max(bh,2.0+_ambRnd()*0.7);
     if(_isLarge) bh=clamp(1.9+_ambRnd()*1.1,1.9,3.2);
-    if(_isTower) bh=clamp(3.2+_area*0.55,4.2,11.5);
+    if(_isMid) bh=clamp(3.4+(_area-10)*0.12,3.4,6.5);
+    if(_isTower){ const _storeys=clamp(Math.round(7+_area*0.5+(240-Math.min(_cd,240))*0.025),8,24); bh=_storeys*0.68; }
     let body;
-    if(_isLarge||_isTower){
+    if(_isLarge||_isTower||_isMid){
       body=new THREE.Group();
+      const _bmats=_isTower?towerMats:(_isMid?midMats:ambMats);
       const bays=_isTower?1:Math.max(2,Math.min(4,Math.round(_long/3.4)));
       const alongX=wdt>=dep;
       for(let by=0;by<bays;by++){
         const f0=by/bays, f1=(by+1)/bays;
-        const seg=new THREE.Mesh(_unitBox, ambMats[(bi+by)%ambMats.length]);
+        const seg=new THREE.Mesh(_unitBox, _bmats[(bi+by)%_bmats.length]);
         const bhBy=bh*(by===Math.floor(bays/2)?1:0.86+_ambRnd()*0.14);
         if(alongX){ seg.scale.set(wdt/bays*0.995,bhBy,dep); seg.position.set(-wdt/2+wdt*(f0+f1)/2,0,0); }
         else { seg.scale.set(wdt,bhBy,dep/bays*0.995); seg.position.set(0,0,-dep/2+dep*(f0+f1)/2); }
@@ -3069,27 +3121,30 @@ function buildPocketLayer(){
         if(by===0) body.userData.mainSeg=seg;
       }
       if(_isTower){ /* setback crown so the tower reads as a tower, not a stack */
-        const crown=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
-        crown.scale.set(wdt*0.62,1.1,dep*0.62); crown.position.y=bh; body.add(crown);
-        const crownCap=new THREE.Mesh(_unitBox, ambRoofMats[0]); crownCap.scale.set(wdt*0.66,0.14,dep*0.66); crownCap.position.y=bh+1.1; body.add(crownCap);
+        const crown=new THREE.Mesh(_unitBox, towerMats[bi%towerMats.length]);
+        crown.scale.set(wdt*0.62,1.1,dep*0.62); crown.position.y=bh; crown.castShadow=true; body.add(crown);
+        const crownCap=new THREE.Mesh(_unitBox, ambRoofMats[0]); crownCap.scale.set(wdt*0.66,0.14,dep*0.66); crownCap.position.y=bh+1.1; crownCap.castShadow=true; body.add(crownCap);
       }
       bg2.add(body);
-      /* punched window rhythm across the long face */
+      /* punched window rhythm across the long face — towers skip it:
+         their curtain-wall glass texture IS the window grid */
+      if(!_isTower){
       const nWin=Math.max(2,Math.floor(_long/1.15));
       for(let wi2=0;wi2<nWin;wi2++){ const f=(wi2+0.5)/nWin-0.5;
         const win2=new THREE.Mesh(new THREE.PlaneGeometry(0.5,0.62), ambWinMat);
         if(alongX) win2.position.set(f*wdt, bh*0.58, dep/2+0.012); else { win2.position.set(wdt/2+0.012, bh*0.58, f*dep); win2.rotation.y=Math.PI/2; }
         bg2.add(win2);
       }
+      }
     } else {
       body=new THREE.Mesh(_unitBox, ambMats[bi%ambMats.length]);
       body.scale.set(wdt,bh,dep); body.castShadow=true; body.receiveShadow=true; bg2.add(body);
       if(_ambForm.roof==="parapet"||_ambRnd()<0.3||_isCommercial){
         const slab=new THREE.Mesh(_unitBox, ambRoofMats[bi%ambRoofMats.length]);
-        slab.scale.set(wdt*1.04,0.14,dep*1.04); slab.position.y=bh; bg2.add(slab);
+        slab.scale.set(wdt*1.04,0.14,dep*1.04); slab.position.y=bh; slab.castShadow=true; bg2.add(slab);
       } else {
         const rf=new THREE.Mesh(roofGeometry(1,1,1), ambRoofMats[bi%ambRoofMats.length]);
-        rf.scale.set(wdt*1.06, clamp(bh*0.42,0.4,1.1), dep*1.02); rf.position.y=bh; bg2.add(rf);
+        rf.scale.set(wdt*1.06, clamp(bh*0.42,0.4,1.1), dep*1.02); rf.position.y=bh; rf.castShadow=true; bg2.add(rf);
       }
     }
     const storefront=_isCommercial;
@@ -3104,7 +3159,7 @@ function buildPocketLayer(){
         const win3=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.2,bh*0.24), ambWinMat);
         win3.position.set((wi===0?-1:1)*wdt*0.24, bh*0.78, dep/2+0.012); bg2.add(win3);
       }
-    } else if(!_isLarge&&!_isTower) for(let wi=0;wi<2;wi++){
+    } else if(!_isLarge&&!_isTower&&!_isMid) for(let wi=0;wi<2;wi++){
       const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.22,bh*0.3), ambWinMat);
       win.position.set((wi===0?-1:1)*wdt*0.24, bh*0.55, dep/2+0.012); bg2.add(win);
     }
@@ -3184,6 +3239,7 @@ function buildGeometryCorrections(grp, nb, pw){
   const pk=pocketOf(nb); if(!pk) return;
   const rnd=seededRand(seedFor(nb.id+"|geo"));
   const nodes=arterialNodes(pk);
+  const _gcAnchor=(nb.id==="clayton")?claytonCoreAnchor(pk):null; /* downtown core: no detached-house infill inside it (Clayton-only) */
   const toWorld=function(u,v){ return [(u/1000-0.5)*pw.w,(0.5-v/1000)*pw.h]; };
   /* ---- DENSITY INFILL: every bld footprint not already standing as an
      amb building gets a house at its true centroid, sized from its true
@@ -3204,6 +3260,7 @@ function buildGeometryCorrections(grp, nb, pw){
     const wU=mxx-mnx, dU=mxy-mny; if(wU<6||dU<6||wU>95||dU>95) return; /* amb-scale footprints already stand; specks are sheds */
     for(let a=0;a<ambC.length;a++){ if(Math.hypot(ambC[a][0]-cu,ambC[a][1]-cv)<ambC[a][2]*0.62) return; }
     for(let l=0;l<lotC.length;l++){ if(Math.hypot(lotC[l][0]-cu,lotC[l][1]-cv)<52) return; }
+    if(_gcAnchor&&Math.hypot(cu-_gcAnchor[0],cv-_gcAnchor[1])<150) return; /* Clayton core: towers/mid-rise own this ground */
     let inGreen=false; (pk.grn||[]).forEach(function(gp){ if(pointInPoly(cu,cv,gp)) inGreen=true; });
     (pk.wat||[]).forEach(function(wp){ if(pointInPoly(cu,cv,wp)) inGreen=true; });
     if(inGreen) return;
@@ -3213,9 +3270,9 @@ function buildGeometryCorrections(grp, nb, pw){
     const h=tallSkinny?2.7+rnd()*0.4:clamp(1.05+rnd()*0.65,1.0,1.8);
     const g2=new THREE.Group();
     const body=new THREE.Mesh(new THREE.BoxGeometry(tallSkinny?w*0.62:w,h,tallSkinny?d*1.15:d), infillMats[pi%infillMats.length]);
-    body.position.y=h/2; body.receiveShadow=true; g2.add(body);
+    body.position.y=h/2; body.castShadow=true; body.receiveShadow=true; g2.add(body); /* castShadow added Dec 31 fix: infill is most of the built fabric and cast NOTHING, a root cause of streets reading shadowless/blobby */
     const rf=new THREE.Mesh(roofGeometry(1,1,1), infillRoofs[pi%infillRoofs.length]);
-    rf.scale.set((tallSkinny?w*0.62:w)*1.05,0.55,d*1.0); rf.position.y=h; if(tallSkinny) rf.rotation.y=Math.PI/2;
+    rf.scale.set((tallSkinny?w*0.62:w)*1.05,0.55,d*1.0); rf.position.y=h; rf.castShadow=true; if(tallSkinny) rf.rotation.y=Math.PI/2;
     g2.add(rf);
     const wp2=toWorld(cu,cv); g2.position.set(wp2[0],0.02,wp2[1]);
     grp.add(g2); infillCount++;
@@ -3723,7 +3780,7 @@ function applyDayNight(){
      fixture colour (T3.lampHex — sodium orange on C/D and older grids,
      LED white in A), windows lit warm house by house. */
   const conf={
-    day:{bg:0x8ec2ec, fog:[70,215], hemi:0.8, sun:1.5, sunC:0xfff3da, sunP:[20,30,10], exp:1.14, win:0x000000, winI:0, lamp:0.25, disc:0, amb:0.1},
+    day:{bg:0x8ec2ec, fog:[70,215], hemi:0.52, sun:1.5, sunC:0xfff3da, sunP:[26,20,12], exp:1.14, win:0x000000, winI:0, lamp:0.25, disc:0, amb:0.1}, /* sun lowered Dec 31 (was [20,30,10], ~53 deg): at ~35 deg a house throws a shadow ~1.4x its height — long, directional, Street-View-like; VFX_PHASE.day.sun matches. Hemi fill also cut 0.8 -> 0.52 the same pass: at 0.8 the shadowed side sat at ~60% of lit brightness and real cast shadows washed out to soft shading; at 0.52 a shadow reads as a shadow. VFX_PHASE.day.hemi matches. */
     golden:{bg:0xe9b57e, fog:[58,180], hemi:0.6, sun:1.38, sunC:0xffa64d, sunP:[30,7,6], exp:1.15, win:0xffb84d, winI:0.25, lamp:0.6, disc:0.07, amb:0.1},
     dusk:{bg:0x59618c, fog:[48,150], hemi:0.44, sun:0.5, sunC:0xff8a4d, sunP:[27,3,-8], exp:1.04, win:0xffb84d, winI:0.8, lamp:1.2, disc:0.24, amb:0.12},
     night:{bg:0x0f1830, fog:[42,135], hemi:0.28, sun:0.22, sunC:0xa8c2ff, sunP:[-16,24,8], exp:0.96, win:0xffc36b, winI:1.3, lamp:1.7, disc:0.36, amb:0.14}
@@ -3836,10 +3893,15 @@ function init3D(){
   const camera=new THREE.PerspectiveCamera(44,1,0.1,420);
   const hemi=new THREE.HemisphereLight(0xd8ecff,0x7a9a6a,0.95); scene.add(hemi);
   const sun=new THREE.DirectionalLight(0xfff1d6,1.18); sun.position.set(18,26,14); sun.castShadow=true;
-  /* one real sun for the whole pocket: 2048 shadow map over a ±42 frustum
-     so every building and tree throws its true shadow at every phase;
+  /* one real sun for the whole pocket: 2048 shadow map fitted to the
+     pocket (Dec 31 shadow fix: the frustum was ±42 over a 46-unit pocket,
+     wasting a third of the map on empty margin and leaving ~24 texels per
+     world unit — house shadows smeared into soft blobs; ±34 fits the
+     pocket plus its shadow throw and, with the infill casters restored
+     and the VFX ladder floored at 1024, shadows resolve building-shaped).
+     Every building and tree throws its true shadow at every phase;
      the phase grades in applyDayNight move this same light */
-  sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-42; sun.shadow.camera.right=42; sun.shadow.camera.top=42; sun.shadow.camera.bottom=-42; sun.shadow.camera.far=140; sun.shadow.bias=-0.0006; try{ sun.shadow.normalBias=0.03; sun.shadow.radius=4; }catch(e){} /* VFX pass: 2048 PCF-soft shadows, radius-softened edges, normal bias against acne at street zoom; the FPS scaler may step the map to 1024/512 (see VFX) */
+  sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-34; sun.shadow.camera.right=34; sun.shadow.camera.top=34; sun.shadow.camera.bottom=-34; sun.shadow.camera.far=170; sun.shadow.bias=-0.0006; try{ sun.shadow.normalBias=0.03; sun.shadow.radius=4; }catch(e){} /* VFX pass: 2048 PCF-soft shadows, radius-softened edges, normal bias against acne at street zoom; the FPS scaler may step the map to 1024 at its lowest notch, never 512 (see VFX) */
   scene.add(sun); scene.add(new THREE.AmbientLight(0xffffff,0.12));
   T3={renderer:renderer,scene:scene,camera:camera,hemi:hemi,sun:sun,houseGroups:[],pickables:[],idsKey:null,staticMats:null,lights3d:[],
       theta:0,phi:0.92,radius:27,targetTheta:0,targetPhi:0.92,targetRadius:27,targetPos:new THREE.Vector3(0,0,2.8),camPos:new THREE.Vector3(0,0,2.8),clock:0};
@@ -7776,7 +7838,7 @@ function vfxApplyNotch(){
   var setCount=function(p, frac){ if(!p) return; var c=Math.floor(p.userData.count*frac); p.geometry.setDrawRange(0,c); p.count=c; };
   setCount(VFX.rainNear, [1,0.6,0.3][n]); setCount(VFX.rainFar, [1,0.55,0.25][n]); setCount(VFX.snowPts, [1,0.6,0.3][n]);
   VFX.splashes.forEach(function(r,i){ r.userData.off=(n===2&&i>12)||(n===1&&i>19); });
-  var targetShadow=[2048,1024,512][n];
+  var targetShadow=[2048,2048,1024][n]; /* shadow fix Dec 31: 512 over the pocket frustum smeared building shadows into blobs; the lowest notch now sheds particles/pixel-ratio and keeps 1024 */
   if(T3.sun&&T3.sun.shadow.mapSize.x!==targetShadow){ T3.sun.shadow.mapSize.set(targetShadow,targetShadow); if(T3.sun.shadow.map){ T3.sun.shadow.map.dispose(); T3.sun.shadow.map=null; } }
   if(T3.renderer) T3.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, [1.5,1.15,1][n]));
 }
@@ -7794,7 +7856,7 @@ function vfxFall(pts, speed, windX, dt, sway, tNow){
   pts.geometry.attributes.position.needsUpdate=true;
 }
 var VFX_PHASE={
-  day:{ top:0x5f9fd8, hor:0xcfe4f2, sun:[20,30,10], sunI:1.5, hemi:0.8 },
+  day:{ top:0x5f9fd8, hor:0xcfe4f2, sun:[26,20,12], sunI:1.5, hemi:0.52 }, /* matches applyDayNight day sunP + hemi (lowered/cut Dec 31 for long, high-contrast cast shadows) */
   golden:{ top:0x7a6a9a, hor:0xf2b878, sun:[30,7,6], sunI:1.38, hemi:0.6 },
   dusk:{ top:0x2c3358, hor:0x8a6a8c, sun:[27,3,-8], sunI:0.5, hemi:0.44 },
   night:{ top:0x050a18, hor:0x16233c, sun:[-16,24,8], sunI:0.22, hemi:0.28 }
