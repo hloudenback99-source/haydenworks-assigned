@@ -343,7 +343,17 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
   box-shadow:var(--shadow);
 }
 .side-rail{
-  position:fixed;top:10px;right:10px;z-index:30;
+  /* VISIBILITY REPAIR (item 4): the rail sat at z-index 30, BELOW the
+     ops bar and control strip (both 70) — and because the rail is a
+     stacking context, nothing inside it (floated panels at z 65/66,
+     the account chip with Sign out) could EVER paint above those bars:
+     dragged panels slid under the HUD bar and their lower content,
+     buttons and resize handles were covered and unreachable. The rail
+     now sits at 77: above every HUD bar (70) and the lot popup (60),
+     below modals (80), the phone (85) and the voice-call overlay (90).
+     The rail itself is pointer-events:none with auto on its children,
+     so floor clicks pass through everywhere a panel is not. */
+  position:fixed;top:10px;right:10px;z-index:77;
   bottom:calc(96px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
   width:var(--rail-w);display:flex;flex-direction:column;gap:10px;
   overflow-y:auto;overflow-x:hidden;padding:2px 2px 12px;pointer-events:none;
@@ -1771,6 +1781,56 @@ function geoSolve(nb){
         }
       }
     }
+    /* JUNCTION RE-FRONT (visibility repair pass): a lot can resolve
+       perfectly clean yet keep its frontage point inside the 6 m
+       junction exclusion — the resolver ranks by conflicts, and the
+       anchor/corridor paths above only run for unclean lots, so a
+       clean-but-in-zone lot was never re-anchored. When the final
+       placement is in the zone, re-run the corridor anchor over the
+       nearest streets (its own frontage first) and keep the first
+       result that is BOTH clean and out of the zone; the street it
+       lands on becomes its frontage, so model, driveway and sidewalk
+       all agree. If no street offers that, the placement stands and
+       the extended junction repair below tries slides and shrinks. */
+    { const seg0=(src&&src.frontSeg)||useCand.frontSeg;
+      const obb0=geoOBB(res.x,res.z,useCand.w*res.scale,useCand.d*res.scale,res.rot,(useCand.obbOff||0)*res.scale);
+      const ww0=((src&&src.wallW!=null?src.wallW:useCand.wallW)||0)*res.scale;
+      let inZone=false;
+      if(seg0&&ww0){ const h0=geoPtSeg(obb0.x,obb0.z,seg0);
+        for(let ji=0;ji<jxns.length;ji++){ if(jxns[ji].major&&Math.hypot(h0.qx-jxns[ji].x,h0.qz-jxns[ji].z)-ww0/2<GEO_JXN_DIST){ inZone=true; break; } } }
+      if(inZone){
+        const segTry2=[];
+        function pushSeg2(sg){ if(sg&&segTry2.indexOf(sg)<0) segTry2.push(sg); }
+        pushSeg2(cand.frontSeg); if(cand.alt) pushSeg2(cand.alt.frontSeg);
+        const nearSegs2=segsNear(cand.x,cand.z,11).slice().sort(function(a,b){ return geoPtSegD(cand.x,cand.z,a)-geoPtSegD(cand.x,cand.z,b); });
+        for(let si=0;si<nearSegs2.length&&segTry2.length<5;si++) pushSeg2(nearSegs2[si]);
+        let swapped=false;
+        for(let si=0;si<segTry2.length&&!swapped;si++){
+          const sg=segTry2[si];
+          const F=geoFrontHit({seg:sg, d:geoPtSegD(cand.x,cand.z,sg)}, cand.x, cand.z, 0, 0);
+          if(!F) continue;
+          const ad=lotDimsFor(F,cand.x,cand.z);
+          const sbT=streetTargetSb(sg.road);
+          const hit=geoPtSeg(cand.x,cand.z,sg);
+          const offs=[0,1.3,-1.3,2.6,-2.6,3.9,-3.9];
+          for(let oi=0;oi<offs.length&&!swapped;oi++){
+            const ox=hit.qx+F.n[0]*(sg.half+sbT+ad.obbOff+ad.d/2)+F.dir[0]*offs[oi];
+            const oz=hit.qz+F.n[1]*(sg.half+sbT+ad.obbOff+ad.d/2)+F.dir[1]*offs[oi];
+            const ac2={kind:"lot", idx:cand.idx, x:ox, z:oz, rot:F.rot, w:ad.w, d:ad.d, obbOff:ad.obbOff, wallW:ad.wallW, scaleMul:ad.scaleMul, fn:F.fn, dir:F.dir, frontSeg:sg, frontN:F.n, setback:sbT};
+            jxnSlide(ac2,F);
+            const nsA=nearSets(ac2, Math.hypot(ac2.w,ac2.d)/2, 5.6);
+            const resA=geoResolve(ac2, nsA.placed, nsA.segs, null);
+            if(!resA.clean) continue;
+            const obbA=geoOBB(resA.x,resA.z,ac2.w*resA.scale,ac2.d*resA.scale,resA.rot,(ac2.obbOff||0)*resA.scale);
+            const hA=geoPtSeg(obbA.x,obbA.z,sg);
+            let bad=false;
+            for(let ji=0;ji<jxns.length;ji++){ if(jxns[ji].major&&Math.hypot(hA.qx-jxns[ji].x,hA.qz-jxns[ji].z)-(ad.wallW*resA.scale)/2<GEO_JXN_DIST){ bad=true; break; } }
+            if(bad) continue;
+            res=resA; useCand=ac2; src={wallW:ad.wallW, scaleMul:ad.scaleMul, frontSeg:sg, frontN:F.n}; swapped=true;
+          }
+        }
+      }
+    }
     const p=finalize(useCand,res,src); p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,p.obbOff);
     sol.lots[cand.idx]=p; placed.push(p);
   });
@@ -1809,24 +1869,43 @@ function geoSolve(nb){
       drops.push({kind:"infill", idx:cand.idx, reason:res.cf.road>0?(res.cf.ov>0?"overlap+road":"road"):"overlap"}); }
   });
   GEO_SEGQ=null;
-  /* JUNCTION REPAIR (RES-0045 B7): the resolver's fallbacks can leave a
-     generated placement's frontage point inside the 6 m exclusion zone
-     (it ranks by conflicts, not by junction distance). Slide it along
-     its own street, out of the zone, whenever a clean slide exists;
-     yaw and building line are untouched by a tangent slide. */
-  placed.forEach(function(p){ if(p.kind!=="lot"||!p.frontSeg) return; /* playable lots only: generated placements slide; surveyed fabric never moves */
-    const s=p.frontSeg, hit=geoPtSeg(p.obb.x,p.obb.z,s);
-    let worst=null, wd=1e18;
-    jxns.forEach(function(j){ const d=Math.hypot(hit.qx-j.x,hit.qz-j.z)-p.wallW/2; if(d<wd){ wd=d; worst=j; } });
-    if(!worst||wd>=GEO_JXN_DIST) return;
-    const dx=s.x2-s.x1, dz=s.z2-s.z1, L=Math.hypot(dx,dz)||1, dirx=dx/L, dirz=dz/L;
-    const sgn=((hit.qx-worst.x)*dirx+(hit.qz-worst.z)*dirz)>=0?1:-1;
-    const others=placed.filter(function(q){ return q!==p; });
-    const tries=[GEO_JXN_DIST-wd+0.2, GEO_JXN_DIST-wd+0.9, GEO_JXN_DIST-wd+1.8];
-    for(let ti=0;ti<tries.length;ti++){ const nx=p.x+dirx*sgn*tries[ti], nz=p.z+dirz*sgn*tries[ti];
-      const obb=geoOBB(nx,nz,p.w,p.d,p.rot,p.obbOff);
-      if(geoConflicts(obb, others, segs, null).hard===0){ p.x=nx; p.z=nz; p.obb=obb; break; } }
-  });
+  /* JUNCTION REPAIR (RES-0045 B7, extended in the visibility repair
+     pass): the resolver's fallbacks can leave a generated placement's
+     frontage point inside the 6 m exclusion zone (it ranks by
+     conflicts, not by junction distance). Slide it along its own
+     street, out of the zone, whenever a clean slide exists — both
+     directions on a fine ladder, with a shrink ladder behind it —
+     for playable lots AND surveyed infill alike; infill that still
+     cannot clear is dropped, the same rule its generation pass
+     applies (surveyed fabric in the zone is not generated). Yaw and
+     building line are untouched by a tangent slide. What remains
+     after this pass is corner frontage on streets too short to hold
+     the zone at all: the audit counts it, and the build report
+     names it per map. */
+  (function(){
+    function jxnBad(p){ if(!p.frontSeg) return false; const s=p.frontSeg, hit=geoPtSeg(p.obb.x,p.obb.z,s);
+      for(let ji=0;ji<jxns.length;ji++){ if(jxns[ji].major&&Math.hypot(hit.qx-jxns[ji].x,hit.qz-jxns[ji].z)-p.wallW/2<GEO_JXN_DIST) return true; } return false; }
+    placed.slice().forEach(function(p){ if((p.kind!=="lot"&&p.kind!=="infill")||!p.frontSeg||!jxnBad(p)) return;
+      const s=p.frontSeg, dx=s.x2-s.x1, dz=s.z2-s.z1, L=Math.hypot(dx,dz)||1, dirx=dx/L, dirz=dz/L;
+      const others=placed.filter(function(q){ return q!==p; });
+      const scales=[1,0.9,0.82,0.74];
+      let done=false;
+      for(let sci=0;sci<scales.length&&!done;sci++){ const sc=scales[sci];
+        for(let dist=0.3;dist<=5.6&&!done;dist+=0.3){
+          for(let sgi=0;sgi<2&&!done;sgi++){ const sgn=sgi?-1:1;
+            const nx=p.x+dirx*sgn*dist, nz=p.z+dirz*sgn*dist;
+            const obb=geoOBB(nx,nz,p.w*sc,p.d*sc,p.rot,(p.obbOff||0)*sc);
+            const probe={obb:obb, wallW:p.wallW*sc, frontSeg:s};
+            if(jxnBad(probe)) continue;
+            if(geoConflicts(obb, others, segs, null).hard===0){
+              p.x=nx; p.z=nz; p.obb=obb;
+              if(sc!==1){ p.w*=sc; p.d*=sc; p.obbOff=(p.obbOff||0)*sc; p.wallW*=sc; p.scaleMul=(p.scaleMul||1)*sc; }
+              if(p.kind==="lot") p.conflict=false;
+              done=true; } } } }
+      if(!done&&p.kind==="infill"){ p.dropped=true; drops.push({kind:"infill", idx:p.idx, reason:"junction"});
+        const ix=placed.indexOf(p); if(ix>=0) placed.splice(ix,1); infillPlaced--; }
+    });
+  })();
   /* ---- SIDE AGREEMENT (placement-residue pass, item 1): a candidate
      can drift around the END of a short frontage chord while resolving
      and come to rest on the opposite side of the segment's line from
@@ -2742,6 +2821,7 @@ function startMap(mapId, fresh){
   const opsEl=document.getElementById("ops"); if(opsEl) opsEl.classList.remove("hidden");
   expandOverlays();
   render();
+  recaptureTwin(nb); /* item 6: this map's picker preview is regenerated from the live build just entered */
   /* the level goal is delivered by Mr. Moe Mo'Ney, Mayor-grammar: portrait,
      one cynical line, the job in one breath, one primary action */
   showGoalModal();
@@ -3654,7 +3734,7 @@ function canvasTex(key,w,h,draw,rx,ry){
   const c=document.createElement("canvas"); c.width=w; c.height=h;
   draw(c.getContext("2d"),w,h);
   const t=new THREE.CanvasTexture(c);
-  t.wrapS=t.wrapT=THREE.RepeatWrapping; if(rx) t.repeat.set(rx,ry||rx); t.anisotropy=4;
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; if(rx) t.repeat.set(rx,ry||rx); t.anisotropy=8;
   TEXC[key]=t; return t;
 }
 function jitCol(rnd,hex,amt){ const c=new THREE.Color(hex); const f=1+(rnd()*2-1)*amt; c.r=clamp(c.r*f,0,1); c.g=clamp(c.g*f,0,1); c.b=clamp(c.b*f,0,1); return "#"+c.getHexString(); }
@@ -3669,8 +3749,8 @@ function brickDraw(base,mortar,worn,wash){
     g.fillStyle=mortar; g.fillRect(0,0,w,h);
     const bh=16,bw=42;
     for(let y=0,row=0;y<h;y+=bh,row++){ const off=(row%2)*bw/2;
-      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.14); g.fillRect(x+off+1.5,y+1.5,bw-3,bh-3);
-        if(rnd()<0.15){ g.fillStyle=jitCol(rnd,base,0.22); g.globalAlpha=0.45; g.fillRect(x+off+4,y+3,bw-9,bh-7); g.globalAlpha=1; } } }
+      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.26); g.fillRect(x+off+2.2,y+2.2,bw-4.4,bh-4.4);
+        if(rnd()<0.15){ g.fillStyle=jitCol(rnd,base,0.34); g.globalAlpha=0.5; g.fillRect(x+off+4,y+3,bw-9,bh-7); g.globalAlpha=1; } } }
     texSpeckle(g,w,h,rnd,420,["#000000","#ffffff","#5a3a28"],0.10,2);
     if(wash){ g.fillStyle="rgba(236,231,220,"+wash+")"; g.fillRect(0,0,w,h); }
     if(worn) wearStains(g,w,h,rnd,9,true);
@@ -3681,7 +3761,7 @@ function ashlarDraw(base,mortar,bw,bh,worn){
     const rnd=seededRand(seedFor("ashlar|"+base+"|"+bw+"|"+worn));
     g.fillStyle=mortar; g.fillRect(0,0,w,h);
     for(let y=0,row=0;y<h;y+=bh,row++){ const off=(row%2)*bw/2;
-      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.07); g.fillRect(x+off+2,y+2,bw-4,bh-4); } }
+      for(let x=-bw;x<w+bw;x+=bw){ g.fillStyle=jitCol(rnd,base,0.15); g.fillRect(x+off+2,y+2,bw-4,bh-4); } }
     texSpeckle(g,w,h,rnd,900,["#6a6255","#ffffff","#8a8272"],0.08,2);
     if(worn) wearStains(g,w,h,rnd,7,false);
   };
@@ -3690,7 +3770,7 @@ function stuccoDraw(base,worn){
   return function(g,w,h){
     const rnd=seededRand(seedFor("stucco|"+base+"|"+worn));
     g.fillStyle=base; g.fillRect(0,0,w,h);
-    texSpeckle(g,w,h,rnd,5200,["#ffffff","#d8c9a4","#b8a67e"],0.07,1.6);
+    texSpeckle(g,w,h,rnd,5200,["#ffffff","#d8c9a4","#b8a67e"],0.15,1.6);
     if(worn) wearStains(g,w,h,rnd,6,true);
   };
 }
@@ -3698,8 +3778,8 @@ function sidingDraw(worn){
   return function(g,w,h){
     const rnd=seededRand(seedFor("siding|"+worn));
     const rows=10, rh=h/rows;
-    for(let r=0;r<rows;r++){ const l=0.86+rnd()*0.13; g.fillStyle="rgb("+Math.round(238*l)+","+Math.round(233*l)+","+Math.round(220*l)+")"; g.fillRect(0,r*rh,w,rh);
-      g.fillStyle="rgba(70,58,44,0.55)"; g.fillRect(0,(r+1)*rh-2,w,2);
+    for(let r=0;r<rows;r++){ const l=0.78+rnd()*0.21; g.fillStyle="rgb("+Math.round(238*l)+","+Math.round(233*l)+","+Math.round(220*l)+")"; g.fillRect(0,r*rh,w,rh);
+      g.fillStyle="rgba(70,58,44,0.68)"; g.fillRect(0,(r+1)*rh-2,w,2);
       g.fillStyle="rgba(255,255,255,0.35)"; g.fillRect(0,r*rh,w,1.4);
       for(let s=0;s<7;s++){ g.strokeStyle="rgba(120,105,80,"+(0.05+rnd()*0.08)+")"; g.lineWidth=1; const yy=r*rh+rnd()*rh; g.beginPath(); g.moveTo(rnd()*w*0.5,yy); g.lineTo(w*0.5+rnd()*w*0.5,yy+(rnd()-0.5)*2); g.stroke(); } }
     if(worn){ wearStains(g,w,h,rnd,8,true); for(let i=0;i<10;i++){ g.fillStyle="rgba(105,90,66,0.25)"; g.fillRect(rnd()*w,h-rnd()*h*0.3,3+rnd()*14,2); } }
@@ -3718,23 +3798,23 @@ function shingleDraw(base,worn){
 }
 function buildTextures(){
   if(TEXC._built) return TEXC; TEXC._built=true;
-  TEXC.brickSTL =canvasTex("brickSTL",256,256,brickDraw("#9a4a34","#c9b6a2",false),5,3);
-  TEXC.brickSTLW=canvasTex("brickSTLW",256,256,brickDraw("#8d4433","#bfae9c",true),5,3);
-  TEXC.brickBuff =canvasTex("brickBuff",256,256,brickDraw("#c2a06e","#d8cbb2",false),5,3);
-  TEXC.brickBuffW=canvasTex("brickBuffW",256,256,brickDraw("#b28e5c","#cbbca4",true),5,3);
-  TEXC.brickBham =canvasTex("brickBham",256,256,brickDraw("#8f4a38","#c4b096",false),5,3);
-  TEXC.brickBhamW=canvasTex("brickBhamW",256,256,brickDraw("#83422f","#b7a58c",true),5,3);
-  TEXC.painted   =canvasTex("paintedBrick",256,256,brickDraw("#a89880","#ddd4c2",false,0.38),5,3);
-  TEXC.paintedW  =canvasTex("paintedBrickW",256,256,brickDraw("#9a8872","#d2c6b0",true,0.34),5,3);
-  TEXC.grey      =canvasTex("greystone",256,256,ashlarDraw("#b3ac9e","#8f887b",86,42,false),3,2);
-  TEXC.greyW     =canvasTex("greystoneW",256,256,ashlarDraw("#a39b8b","#847c6e",86,42,true),3,2);
-  TEXC.stone     =canvasTex("limestone",256,256,ashlarDraw("#c6bfa9","#a29a83",64,32,false),3,1);
-  TEXC.stucco    =canvasTex("stucco",256,256,stuccoDraw("#efe2c2",false),2,2);
-  TEXC.stuccoW   =canvasTex("stuccoW",256,256,stuccoDraw("#e3d3ae",true),2,2);
-  TEXC.siding    =canvasTex("siding",256,256,sidingDraw(false),3,2);
-  TEXC.sidingW   =canvasTex("sidingW",256,256,sidingDraw(true),3,2);
-  TEXC.shingle   =canvasTex("shingle",256,256,shingleDraw("#6e5a49",false),4,3);
-  TEXC.shingleW  =canvasTex("shingleW",256,256,shingleDraw("#63503f",true),4,3);
+  TEXC.brickSTL =canvasTex("brickSTL",256,256,brickDraw("#9a4a34","#c9b6a2",false),7,5);
+  TEXC.brickSTLW=canvasTex("brickSTLW",256,256,brickDraw("#8d4433","#bfae9c",true),7,5);
+  TEXC.brickBuff =canvasTex("brickBuff",256,256,brickDraw("#c2a06e","#d8cbb2",false),7,5);
+  TEXC.brickBuffW=canvasTex("brickBuffW",256,256,brickDraw("#b28e5c","#cbbca4",true),7,5);
+  TEXC.brickBham =canvasTex("brickBham",256,256,brickDraw("#8f4a38","#c4b096",false),7,5);
+  TEXC.brickBhamW=canvasTex("brickBhamW",256,256,brickDraw("#83422f","#b7a58c",true),7,5);
+  TEXC.painted   =canvasTex("paintedBrick",256,256,brickDraw("#a89880","#ddd4c2",false,0.30),7,5);
+  TEXC.paintedW  =canvasTex("paintedBrickW",256,256,brickDraw("#9a8872","#d2c6b0",true,0.28),7,5);
+  TEXC.grey      =canvasTex("greystone",256,256,ashlarDraw("#b3ac9e","#8f887b",86,42,false),4,3);
+  TEXC.greyW     =canvasTex("greystoneW",256,256,ashlarDraw("#a39b8b","#847c6e",86,42,true),4,3);
+  TEXC.stone     =canvasTex("limestone",256,256,ashlarDraw("#c6bfa9","#a29a83",64,32,false),4,2);
+  TEXC.stucco    =canvasTex("stucco",256,256,stuccoDraw("#efe2c2",false),3,3);
+  TEXC.stuccoW   =canvasTex("stuccoW",256,256,stuccoDraw("#e3d3ae",true),3,3);
+  TEXC.siding    =canvasTex("siding",256,256,sidingDraw(false),4,3);
+  TEXC.sidingW   =canvasTex("sidingW",256,256,sidingDraw(true),4,3);
+  TEXC.shingle   =canvasTex("shingle",256,256,shingleDraw("#6e5a49",false),5,4);
+  TEXC.shingleW  =canvasTex("shingleW",256,256,shingleDraw("#63503f",true),5,4);
   TEXC.slate     =canvasTex("slate",256,256,shingleDraw("#5d6a76",false),5,4);
   TEXC.tile      =canvasTex("tile",256,256,function(g,w,h){ const rnd=seededRand(seedFor("tile")); const tw=24;
       for(let x=0;x<w;x+=tw){ const gr=g.createLinearGradient(x,0,x+tw,0); gr.addColorStop(0,"#8a4630"); gr.addColorStop(0.45,"#c07a52"); gr.addColorStop(0.55,"#b56a45"); gr.addColorStop(1,"#7c3e28"); g.fillStyle=gr; g.fillRect(x,0,tw,h); }
@@ -3873,6 +3953,32 @@ function propClearOfRoad(nb,x,z,rad){ const segs=propSegsFor(nb);
   for(let i=0;i<segs.length;i++){ const s=segs[i];
     if(geoPtSegD(x,z,s)<carriageHalf(s.cls)+ (rad||0) - 1e-6) return false; }
   return true; }
+/* slide-out shared by every dressing prop (visibility repair pass):
+   a prop inside a carriageway is pushed out along the normal of the
+   segment it violates most, to just past that carriageway's edge,
+   re-checked against every segment, up to four rounds. Returns the
+   cleared [x,z], or null when no clear ground exists nearby — the
+   caller then does not place the prop at all, so what the prop audit
+   counts is exactly what the floor shows. (Surveyed lamps grew this
+   logic inline in the forensic consolidation; pocket trees, sampled
+   street trees and top-up lamps placed raw/semi-raw and were the
+   whole remaining prop class: 16-28 per map.) */
+function propSlideClear(nb,x,z,rad){
+  if(propClearOfRoad(nb,x,z,rad)) return [x,z];
+  const segs=propSegsFor(nb);
+  let px=x, pz=z;
+  for(let round=0;round<4;round++){
+    let worst=null;
+    for(let i=0;i<segs.length;i++){ const s=segs[i]; const rr=geoPtSeg(px,pz,s); const need=carriageHalf(s.cls)+(rad||0);
+      if(rr.d<need&&(!worst||(need-rr.d)>(worst.need-worst.d))) worst={d:rr.d, qx:rr.qx, qz:rr.qz, seg:s, need:need}; }
+    if(!worst) return [px,pz];
+    const s=worst.seg, dx=s.x2-s.x1, dz=s.z2-s.z1, L=Math.hypot(dx,dz)||1;
+    let nx=-dz/L, nz=dx/L;
+    if(nx*(px-worst.qx)+nz*(pz-worst.qz)<0){ nx=-nx; nz=-nz; } /* out on the prop's own side */
+    px=worst.qx+nx*(worst.need+0.05); pz=worst.qz+nz*(worst.need+0.05);
+  }
+  return propClearOfRoad(nb,px,pz,rad)?[px,pz]:null;
+}
 window.__propAudit=function(){ const out={};
   NB.forEach(function(nb){ const segs=propSegsFor(nb); out[nb.id]={segs:segs.length}; });
   if(window.T3&&S&&S.mapObj){ const nb=S.mapObj, bad=[];
@@ -4195,14 +4301,31 @@ function buildPocketLayer(){
      pockets mix oak and maple, the rest read as oaks */
   const kindFor=function(i){ if(nb.id==="winter-park") return i%3===0?"palm":"oak"; const r=seededRand(seedFor(nb.id+"|treekind|"+i))(); return r<0.38?"maple":"oak"; };
   const regFol=function(tr){ if(tr.userData.folMats) tr.userData.folMats.forEach(function(f){ T3.foliage.push(f); }); };
-  pk.trees.forEach(function(tp,i){ const tr=makeTree((tp[0]/1000-0.5)*pw.w,(0.5-tp[1]/1000)*pw.h,0.9+(i%3)*0.18,kindFor(i),i); tr.visible=i<Math.max(want,6); grp.add(tr); T3.trees.push(tr); regFol(tr); });
+  /* surveyed pocket trees pass the same corridor rule as every other
+     prop (visibility repair pass): slide out of any carriageway they
+     were surveyed into, or do not render — raw points placed blind
+     were 3-8 prop violations per map */
+  let _ptN=0;
+  pk.trees.forEach(function(tp,i){ const sc=propSlideClear(nb,(tp[0]/1000-0.5)*pw.w,(0.5-tp[1]/1000)*pw.h,0.2); if(!sc) return;
+    const tr=makeTree(sc[0],sc[1],0.9+(i%3)*0.18,kindFor(i),i); tr.visible=(_ptN++)<Math.max(want,6); grp.add(tr); T3.trees.push(tr); regFol(tr); });
   /* seeded street/yard trees along the real roads, up to the per-map cap —
      they cast real shadows now, like the pocket trees */
   roadSamples(nb, 20, "|trees", 70).forEach(function(smp,i){
     /* corridor-safe street trees: offset from THIS street's own
-       section (back of sidewalk + verge), never a flat constant */
+       section (back of sidewalk + verge), never a flat constant —
+       and now verified against EVERY street, not just their own: a
+       tree planted clear of its own street could still stand in the
+       crossing street at a junction (the bulk of the prop class).
+       Failing both verges of its own street, it slides out like a
+       lamp; failing that, it is not planted. */
     const tOff=roadCorridorHalf(smp.w)+0.55;
-    const tr=makeTree(smp.x + smp.nx*tOff, smp.z - smp.ny*tOff, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
+    let tx=smp.x + smp.nx*tOff, tz=smp.z - smp.ny*tOff;
+    if(!propClearOfRoad(nb,tx,tz,0.2)){
+      const mx=smp.x - smp.nx*tOff, mz=smp.z + smp.ny*tOff;
+      if(propClearOfRoad(nb,mx,mz,0.2)){ tx=mx; tz=mz; }
+      else { const sc2=propSlideClear(nb,tx,tz,0.2); if(!sc2) return; tx=sc2[0]; tz=sc2[1]; }
+    }
+    const tr=makeTree(tx, tz, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
     grp.add(tr); T3.trees.push(tr); regFol(tr);
   });
   if(T3.dressingCounts) T3.dressingCounts.trees=T3.trees.length;
@@ -4245,7 +4368,12 @@ function buildPocketLayer(){
          1.3–1.5, corridor half up to 1.76) — the pole now sits just
          behind this street's own sidewalk band, arm over the kerb */
       const lOff=roadCorridorHalf(smp.w)+0.15;
-      const l=makeStreetlight(smp.x + smp.nx*lOff, smp.z - smp.ny*lOff);
+      let lx2=smp.x + smp.nx*lOff, lz2=smp.z - smp.ny*lOff;
+      /* verified against every street like the surveyed lamps above
+         (visibility repair pass): the own-street offset alone left
+         top-up lamps standing in crossing carriageways at junctions */
+      if(!propClearOfRoad(nb,lx2,lz2,0.12)){ const sc3=propSlideClear(nb,lx2,lz2,0.12); if(!sc3) return; lx2=sc3[0]; lz2=sc3[1]; }
+      const l=makeStreetlight(lx2, lz2);
       l.rotation.y=Math.atan2(smp.nx,-smp.ny);
       grp.add(l); T3.lights3d.push(l);
     });
@@ -4475,7 +4603,8 @@ function buildGeometryCorrections(grp, nb, pw){
       const u=mnx+rnd()*(mxx-mnx), v=mny+rnd()*(mxy-mny);
       if(!pointInPoly(u,v,gp)) continue;
       if(distToRoads(pk,u,v)<42) continue; /* corridor exclusion (residue pass): 42 pocket units ≈ 1.9 world — a trunk never stands in a carriageway, even where a park polygon meets an arterial */
-      const wp3=toWorld(u,v); const tr=makeCanopyTree(wp3[0],wp3[1],0.95+rnd()*0.55,rnd);
+      const wp3=toWorld(u,v); if(!propClearOfRoad(nb,wp3[0],wp3[1],0.2)) continue; /* world-space corridor check (visibility repair pass): the pocket-unit guard above distorts with the pocket aspect, so the audit's own rule decides */
+      const tr=makeCanopyTree(wp3[0],wp3[1],0.95+rnd()*0.55,rnd);
       grp.add(tr); if(!T3.trees) T3.trees=[]; T3.trees.push(tr); placed++; parkTrees++;
     }
   });
@@ -4488,7 +4617,8 @@ function buildGeometryCorrections(grp, nb, pw){
     ambC.forEach(function(a){ if(Math.hypot(a[0]-u,a[1]-v)<a[2]*0.7) bad=true; });
     lotC.forEach(function(L){ if(Math.hypot(L[0]-u,L[1]-v)<40) bad=true; });
     if(bad) continue;
-    const wp4=toWorld(u,v); const tr2=makeCanopyTree(wp4[0],wp4[1],0.8+rnd()*0.4,rnd);
+    const wp4=toWorld(u,v); if(!propClearOfRoad(nb,wp4[0],wp4[1],0.2)) continue; /* world-space corridor check, as for park trees above */
+    const tr2=makeCanopyTree(wp4[0],wp4[1],0.8+rnd()*0.4,rnd);
     grp.add(tr2); T3.trees.push(tr2); yardTrees++;
   }
   T3.parkTrees=parkTrees; T3.yardTrees=yardTrees;
@@ -4873,8 +5003,21 @@ function createHouseGroup(p,idx){
       const bar=new THREE.Mesh(new THREE.BoxGeometry(0.88,0.09,0.03), boardBarMat); bar.position.set(x,y,z+0.05); bar.rotation.z=0.5; boards.add(bar);
     }
   }
-  M.frontWins.forEach(function(wp){ addWin(wp[0],wp[1],M.bd/2+0.01,0,true); });
+  /* window layout (visibility repair pass, item 2): some regional
+     forms carry a single front window — mirror it across the door
+     when the facade is wide enough to hold the pair, so no front
+     reads blank. Both side faces and the rear face get windows too:
+     previously only the +X side was glazed, so most houses showed
+     two windowless faces from any street angle. */
+  const frontWins=M.frontWins.slice();
+  if(frontWins.length===1&&M.bw>=2.3){ const mw=-frontWins[0][0];
+    if(Math.abs(mw)>0.75&&Math.abs(mw-(M.doorX||0))>0.8) frontWins.push([mw,frontWins[0][1]]); }
+  frontWins.forEach(function(wp){ addWin(wp[0],wp[1],M.bd/2+0.01,0,true); });
   for(let si=0;si<M.sideWins;si++){ addWin(M.bw/2+0.01, si===0?1.05:2.1, si===0?0.5:-0.7, Math.PI/2, false); }
+  for(let si=0;si<M.sideWins;si++){ addWin(-M.bw/2-0.01, si===0?1.05:2.1, si===0?-0.5:0.7, -Math.PI/2, false); }
+  addWin(-M.bw*0.24, 1.05, -M.bd/2-0.01, Math.PI, false);
+  addWin(M.bw*0.24, 1.05, -M.bd/2-0.01, Math.PI, false);
+  if((M.bh||1.3)>2.0){ addWin(-M.bw*0.24, 2.1, -M.bd/2-0.01, Math.PI, false); addWin(M.bw*0.24, 2.1, -M.bd/2-0.01, Math.PI, false); }
   /* chimney */
   const chim=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.95,0.5), new THREE.MeshStandardMaterial({map:TEXC.brickSTL,roughness:.9})); chim.position.set(M.chimX,roofBaseY+M.rh-0.12,-0.8); chim.castShadow=true; hp.add(chim);
   /* porch (baseline on colonial + estate; upgrade detail on starter) */
@@ -4903,7 +5046,7 @@ function createHouseGroup(p,idx){
   hp.add(dormers);
   /* shutters / trim — appear once a rehab cleans the house up */
   const trim=new THREE.Group();
-  M.frontWins.forEach(function(wp){ [-0.46,0.46].forEach(function(off){ const sh=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.8,0.04), trimMat); sh.position.set(wp[0]+off,wp[1],M.bd/2+0.03); trim.add(sh); }); });
+  frontWins.forEach(function(wp){ [-0.46,0.46].forEach(function(off){ const sh=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.8,0.04), trimMat); sh.position.set(wp[0]+off,wp[1],M.bd/2+0.03); trim.add(sh); }); });
   trim.visible=false; hp.add(trim);
   /* selection ring */
   const ring=new THREE.Mesh(new THREE.RingGeometry(3.4,3.9,40), new THREE.MeshBasicMaterial({color:0xc8501f, transparent:true, opacity:0.95, side:THREE.DoubleSide}));
@@ -4999,7 +5142,7 @@ function sync3D(){
       if(isDead) u.bodyMat.color.set("#8b9299");
       else if(qt>=2) u.bodyMat.color.set(u.coloredWall?"#ffffff":u.modelCfg.clean); /* rehabbed: clean, bright finish */
       else if(isClosed) u.bodyMat.color.set(u.coloredWall?"#e9ede8":"#dfe8dc");
-      else u.bodyMat.color.set(u.coloredWall?"#d8d0c2":u.modelCfg.weathered);
+      else u.bodyMat.color.set(u.coloredWall?"#f5f1ea":u.modelCfg.weathered); /* VISIBILITY REPAIR (item 2): the old #d8d0c2 multiplier washed every colored wall texture (brick, stone, stucco, painted brick) toward the same cream/tan — the "plain boxes" grade. The near-white warm tint lets the texture's own color and coursing carry the wall; siding keeps its weathered tint because its texture is a luminance map and the tint IS its color. */
       if(u.tintVar&&!u.coloredWall&&!isDead) u.bodyMat.color.multiply(u.tintVar);
       if(u.boards) u.boards.visible=(u.wear>0.55&&qt<2&&!isClosed);
       u.scaffold.visible=(p.stage==="rehab"||p.stage==="rehab-ready");
@@ -6067,7 +6210,7 @@ function bindPanel(p){
       else if(a==="next"){ const nx=S.props.find(q=>!q.vacant&&q.stage!=="closed"&&q.stage!=="dead"); if(nx){ S.sel=nx.id; S.view="floor"; syncSegs(); } render(); }
     };
   });
-  el.querySelectorAll("[data-vc]").forEach(b=>b.onclick=()=>{ /* every call goes through the phone's ring state machine (fix pass item 6) — the panel Voice button used to jump straight to Begin Call, so presence, no-answers and callbacks never happened on this path. Root-cause pass: the button also dials the person this panel actually presents — the seller whose card headlines the workup — not the property's gate, so the Doyle row reaches Doyle, and the personality deck drawn is the same one the Contacts seller row draws (one person, one record, every path). */ if(typeof phStartCall==="function"){ phStartCall(p.id, (typeof sellerPerson==="function")?sellerPerson(p).key:null); if(typeof phOpen==="function") phOpen("ringing"); } else startVoiceCall(p.id); });
+  el.querySelectorAll("[data-vc]").forEach(b=>b.onclick=()=>{ /* every call goes through the phone's ring state machine via the one shared helper, callSellerPath (fix pass item 6; visibility repair item 5) — the panel Voice button dials the person this panel actually presents — the seller whose card headlines the workup — not the property's gate, so the Doyle row reaches Doyle, and the personality deck drawn is the same one the Contacts seller row draws (one person, one record, every path). */ callSellerPath(p.id); });
   el.querySelectorAll("[data-offer]").forEach(b=>b.onclick=()=>openOfferModal(p.id));
   el.querySelectorAll("[data-boots]").forEach(b=>b.onclick=()=>actBoots(p.id));
   el.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{
@@ -6224,6 +6367,25 @@ function showGoalModal(){
   $("#modal").classList.add("open");
   const ms=$("#mStart"); if(ms) ms.onclick=function(){ $("#modal").classList.remove("open"); };
 }
+/* ONE CALL PATH (visibility repair pass, item 5): every surface that
+   calls a seller — the phone's Calls/Contacts rows, the panel Voice
+   buttons, and the bottom bar's "Call Seller" button — dials through
+   this single helper into the phone's ring state machine
+   (phStartCall -> startVoiceCall -> vcFinish). The bottom bar used to
+   run actContact() directly: it charged the $40 and revealed stats
+   but never rang, so no call was ever logged and the phone's
+   presence/no-answer/callback outcomes never happened on that path.
+   On this path the call logs in the phone (score card via the
+   vcFinish wrapper, ring outcomes via ntLogCall) and the $40 contact
+   cost lands exactly once, on connection, inside vcFinish.
+   actContact remains the text-contact action on its own buttons and
+   the last-resort fallback if the phone system is absent. */
+function callSellerPath(id){
+  const p=(typeof prop==="function")?prop(id):null; if(!p) return;
+  if(typeof phStartCall==="function"){ phStartCall(id, (typeof sellerPerson==="function")?sellerPerson(p).key:null); if(typeof phOpen==="function") phOpen("ringing"); }
+  else if(typeof startVoiceCall==="function") startVoiceCall(id);
+  else actContact(id);
+}
 function renderOps(){
   const ops=$("#ops");
   /* the bottom bar only ever shows state belonging to the map in play:
@@ -6265,7 +6427,7 @@ function renderOps(){
   const m=$("#opMain");
   if(m) m.onclick=()=>{
     if(p.vacant) actMarketing(p.id);
-    else if(p.stage==="lead"||p.stage==="contacting") actContact(p.id);
+    else if(p.stage==="lead"||p.stage==="contacting") callSellerPath(p.id); /* the phone's single call path — rings, logs, $40 once on connection (item 5) */
     else if(p.stage==="ready") openOfferModal(p.id);
     else if(p.stage==="listed") actSellFlip(p.id);
     else if(p.stage==="rented") advanceMonth();
@@ -6502,6 +6664,13 @@ function captureOneTwin(nb){
   T3.camera.position.set(T3.camPos.x+T3.radius*sp*Math.sin(T3.theta), T3.camPos.y+T3.radius*Math.cos(T3.phi), T3.camPos.z+T3.radius*sp*Math.cos(T3.theta));
   T3.camera.lookAt(T3.camPos.x,T3.camPos.y,T3.camPos.z);
   T3.scene.updateMatrixWorld(true);
+  /* VISIBILITY REPAIR (item 6): photograph the floor exactly as the
+     validator leaves it — one final sanitize pass on the settled
+     scene, immediately before the shutter, so a part the live build
+     drops or hides can never survive into the preview. (The Tower
+     Grove South preview kept showing the floating slab the live
+     floor had already removed.) */
+  if(typeof sanitizeBuildingParts==="function"){ try{ sanitizeBuildingParts(); }catch(e){} }
   T3.renderer.render(T3.scene,T3.camera);
   const img=document.createElement("canvas"); img.width=PAINT_W; img.height=PAINT_H;
   img.getContext("2d").drawImage(T3.renderer.domElement,0,0,PAINT_W,PAINT_H);
@@ -6596,8 +6765,9 @@ function captureTwinPreviews(){
     if(wrap) wrap.classList.remove("hidden");
     if(fl) fl.classList.add("hidden");
     cont.style.width=PAINT_W+"px"; cont.style.height=PAINT_H+"px";
-    T3.forceDay=true; applyDayNight(); NB.forEach(function(nb){ try{ captureOneTwin(nb); }catch(e){ TWIN_CAPTURES[nb.id]=fallbackCaptureFor(nb); } }); T3.forceDay=false; applyDayNight();
+    T3.forceDay=true; applyDayNight(); window.__twinCapturing=true; NB.forEach(function(nb){ try{ captureOneTwin(nb); }catch(e){ TWIN_CAPTURES[nb.id]=fallbackCaptureFor(nb); } }); window.__twinCapturing=false; T3.forceDay=false; applyDayNight();
   } finally {
+    window.__twinCapturing=false;
     S=saved.S;
     cont.style.width=saved.contW; cont.style.height=saved.contH;
     if(gw&&saved.gwHidden) gw.classList.add("hidden");
@@ -6609,6 +6779,50 @@ function captureTwinPreviews(){
     const w=cont.clientWidth||800, h=cont.clientHeight||520;
     T3.renderer.setSize(w,h,false); T3.camera.aspect=w/h; T3.camera.updateProjectionMatrix();
     /* force the restored state's pocket + houses to rebuild on next sync */
+    T3.idsKey=null; T3.pocketKey=null;
+    if(S) sync3D();
+  }
+}
+/* RE-CAPTURE ON ENTRY (visibility repair pass, item 6): startMap calls
+   this once the live floor for the map has built, so the picker preview
+   for the map is regenerated from the same build the player is
+   standing on — a preview can never again show a floor state (a slab,
+   a dressing change) that the live build has moved past. Save/restore
+   mirrors captureTwinPreviews: the live state, camera and renderer are
+   handed back untouched and the live floor rebuilds on the next sync. */
+function recaptureTwin(nb){
+  if(window.__twinCapturing) return;
+  if(!use3D||!window.T3||typeof THREE==="undefined"||!nb) return;
+  const cont=document.getElementById("floor3dCanvas"); if(!cont) return;
+  const gw=document.getElementById("gameWrap"), wrap=document.getElementById("floor3dWrap"), fl=document.getElementById("floor");
+  const saved={ S:S, theta:T3.theta, phi:T3.phi, radius:T3.radius,
+    tTheta:T3.targetTheta, tPhi:T3.targetPhi, tRadius:T3.targetRadius,
+    camPos:T3.camPos.clone(), targetPos:T3.targetPos.clone(),
+    gwHidden:gw?gw.classList.contains("hidden"):false,
+    wrapHidden:wrap?wrap.classList.contains("hidden"):false,
+    flHidden:fl?fl.classList.contains("hidden"):false,
+    contW:cont.style.width, contH:cont.style.height };
+  window.__twinCapturing=true;
+  try{
+    if(gw) gw.classList.remove("hidden");
+    if(wrap) wrap.classList.remove("hidden");
+    if(fl) fl.classList.add("hidden");
+    cont.style.width=PAINT_W+"px"; cont.style.height=PAINT_H+"px";
+    T3.forceDay=true; applyDayNight();
+    try{ captureOneTwin(nb); }catch(e){ TWIN_CAPTURES[nb.id]=fallbackCaptureFor(nb); }
+    T3.forceDay=false; applyDayNight();
+  } finally {
+    window.__twinCapturing=false;
+    S=saved.S;
+    cont.style.width=saved.contW; cont.style.height=saved.contH;
+    if(gw&&saved.gwHidden) gw.classList.add("hidden");
+    if(wrap&&saved.wrapHidden) wrap.classList.add("hidden");
+    if(fl&&!saved.flHidden) fl.classList.remove("hidden");
+    T3.theta=saved.theta; T3.phi=saved.phi; T3.radius=saved.radius;
+    T3.targetTheta=saved.tTheta; T3.targetPhi=saved.tPhi; T3.targetRadius=saved.tRadius;
+    T3.camPos.copy(saved.camPos); T3.targetPos.copy(saved.targetPos);
+    const w=cont.clientWidth||800, h=cont.clientHeight||520;
+    T3.renderer.setSize(w,h,false); T3.camera.aspect=w/h; T3.camera.updateProjectionMatrix();
     T3.idsKey=null; T3.pocketKey=null;
     if(S) sync3D();
   }
@@ -6993,8 +7207,9 @@ function applyFloatState(el){
     el.style.left=clamp(st.x||60,0,Math.max(0,window.innerWidth-120))+"px";
     el.style.top=clamp(st.y||80,0,Math.max(0,window.innerHeight-60))+"px";
     el.style.width=Math.min(st.w||380, window.innerWidth-12)+"px";
-    if(st.h) el.style.maxHeight=st.h+"px";
+    if(st.h){ el.style.height=st.h+"px"; el.style.maxHeight=st.h+"px"; }
     scalePanelText(el);
+    fitFloat(el);
   }
   var pin=el.querySelector(".fc-pin"); if(pin) pin.classList.toggle("on", !!st.pinned);
 }
@@ -7025,7 +7240,7 @@ function bindChrome(el, chrome, rz){
   chrome.querySelector(".fc-float").addEventListener("click", function(){
     var s=st(); s.floating=!s.floating;
     if(s.floating){ var r=el.getBoundingClientRect(); s.x=Math.round(r.left); s.y=Math.round(r.top); s.w=Math.round(r.width)||380; }
-    else { el.classList.remove("is-floating"); el.style.left=""; el.style.top=""; el.style.width=""; el.style.maxHeight=""; }
+    else { el.classList.remove("is-floating"); el.style.left=""; el.style.top=""; el.style.width=""; el.style.height=""; el.style.maxHeight=""; }
     saveFloat(); applyFloatState(el);
   });
   chrome.querySelector(".fc-pin").addEventListener("click", function(){
@@ -7049,23 +7264,37 @@ function bindChrome(el, chrome, rz){
   chrome.querySelector(".fc-collapse").addEventListener("click", function(){
     var s=st(); s.collapsed=!s.collapsed; saveFloat(); applyFloatState(el);
   });
-  /* drag by header */
+  /* drag by header. Move/up listeners live on WINDOW, not on the
+     chrome element (visibility repair pass, item 3): render() rebuilds
+     panel contents — and the chrome with them — so an element-bound
+     drag died silently whenever a render landed mid-gesture, and the
+     saved state only updated on release, so a mid-drag render snapped
+     the panel back to its pre-drag geometry. State now tracks the
+     pointer during the move, and fitFloat keeps the whole panel
+     (handle included) inside the viewport on release. */
   chrome.addEventListener("pointerdown", function(ev){
     if(ev.target.closest("button")) return;
     if(!el.classList.contains("is-floating")){ var s=st(); s.floating=true; var r=el.getBoundingClientRect(); s.x=Math.round(r.left); s.y=Math.round(r.top); s.w=Math.round(r.width)||380; saveFloat(); applyFloatState(el); }
     var sx=ev.clientX, sy=ev.clientY, ox=el.offsetLeft, oy=el.offsetTop;
-    chrome.setPointerCapture(ev.pointerId);
-    function mv(e){ el.style.left=clamp(ox+(e.clientX-sx), -el.offsetWidth+120, window.innerWidth-80)+"px"; el.style.top=clamp(oy+(e.clientY-sy), 0, window.innerHeight-44)+"px"; }
-    function up(e){ chrome.removeEventListener("pointermove",mv); chrome.removeEventListener("pointerup",up); var s=st(); s.x=el.offsetLeft; s.y=el.offsetTop; saveFloat(); }
-    chrome.addEventListener("pointermove",mv); chrome.addEventListener("pointerup",up);
+    function mv(e){ el.style.left=clamp(ox+(e.clientX-sx), -el.offsetWidth+120, window.innerWidth-80)+"px"; el.style.top=clamp(oy+(e.clientY-sy), 0, window.innerHeight-44)+"px"; var s=st(); s.x=el.offsetLeft; s.y=el.offsetTop; }
+    function up(){ window.removeEventListener("pointermove",mv); window.removeEventListener("pointerup",up); var s=st(); s.x=el.offsetLeft; s.y=el.offsetTop; saveFloat(); fitFloat(el); saveFloat(); }
+    window.addEventListener("pointermove",mv); window.addEventListener("pointerup",up);
     ev.preventDefault();
   });
+  /* resize by the ⤡ handle (item 3): same window-listener hardening,
+     and the gesture now sets an explicit height as well as max-height
+     — max-height alone could never grow a panel whose content was
+     shorter than the cap, so vertical drags read as dead. Grabbing
+     the handle on a docked panel floats it first (the header-drag
+     behaviour), so resize works from either state. */
   rz.addEventListener("pointerdown", function(ev){
+    if(!el.classList.contains("is-floating")){ var s0=st(); s0.floating=true; var r0=el.getBoundingClientRect(); s0.x=Math.round(r0.left); s0.y=Math.round(r0.top); s0.w=Math.round(r0.width)||380; saveFloat(); applyFloatState(el); }
     var sx=ev.clientX, sy=ev.clientY, ow=el.offsetWidth, oh=el.offsetHeight;
-    rz.setPointerCapture(ev.pointerId);
-    function mv(e){ el.style.width=clamp(ow+(e.clientX-sx),240,window.innerWidth-16)+"px"; el.style.maxHeight=clamp(oh+(e.clientY-sy),120,window.innerHeight-16)+"px"; scalePanelText(el); }
-    function up(){ rz.removeEventListener("pointermove",mv); rz.removeEventListener("pointerup",up); var s=st(); s.w=el.offsetWidth; s.h=el.offsetHeight; saveFloat(); }
-    rz.addEventListener("pointermove",mv); rz.addEventListener("pointerup",up);
+    function mv(e){ var w=clamp(ow+(e.clientX-sx),240,window.innerWidth-16), h=clamp(oh+(e.clientY-sy),120,window.innerHeight-16);
+      el.style.width=w+"px"; el.style.height=h+"px"; el.style.maxHeight=h+"px";
+      var s=st(); s.w=Math.round(w); s.h=Math.round(h); scalePanelText(el); }
+    function up(){ window.removeEventListener("pointermove",mv); window.removeEventListener("pointerup",up); var s=st(); s.w=el.offsetWidth; s.h=el.offsetHeight; saveFloat(); fitFloat(el); saveFloat(); }
+    window.addEventListener("pointermove",mv); window.addEventListener("pointerup",up);
     ev.preventDefault(); ev.stopPropagation();
   });
 }
@@ -7073,16 +7302,29 @@ function ensureAllChrome(){
   var ps=document.querySelector(".picker-settings"); if(ps&&!ps.id) ps.id="pickerSettings";
   PANELS.forEach(function(d){ ensureChrome(panelEl(d.id), d); });
 }
+/* FIT (visibility repair pass, items 3-4): one clamp for every floated
+   panel — size first (never wider/taller than the viewport), then
+   position, so the WHOLE panel, resize handle included, stays inside
+   the viewport instead of sliding under the bottom HUD bar with its
+   lower content covered. Runs after drags, resizes, layout restores
+   and window resizes. */
+function fitFloat(el){
+  if(!el||!el.classList.contains("is-floating")) return;
+  if(!el.offsetWidth&&!el.offsetHeight) return; /* hidden / not laid out: never rewrite a saved position from zeroed metrics */
+  var vw=window.innerWidth, vh=window.innerHeight;
+  var w=el.offsetWidth||380, h=el.offsetHeight||200;
+  if(w>vw-8){ el.style.width=(vw-8)+"px"; w=vw-8; }
+  if(h>vh-8){ el.style.height=(vh-8)+"px"; el.style.maxHeight=(vh-8)+"px"; h=vh-8; }
+  el.style.left=clamp(el.offsetLeft, -w+120, Math.max(0,vw-80))+"px";
+  el.style.top=clamp(el.offsetTop, 0, Math.max(0,vh-4-h))+"px";
+  var st=floatState[el.id]; if(st){ st.x=el.offsetLeft; st.y=el.offsetTop; st.w=el.offsetWidth; if(el.style.height) st.h=el.offsetHeight; }
+}
 /* GUI FIT: floating panels are clamped back inside the viewport whenever
    the window changes size — a layout saved on a big monitor can never
    strand a panel off-screen on a smaller one. */
 function clampFloatsToViewport(){
   PANELS.forEach(function(d){ var el=panelEl(d.id); if(!el||!el.classList.contains("is-floating")) return;
-    var w=Math.min(el.offsetWidth||380, window.innerWidth-12);
-    el.style.width=w+"px";
-    el.style.left=clamp(el.offsetLeft, -w+120, Math.max(0,window.innerWidth-90))+"px";
-    el.style.top=clamp(el.offsetTop, 0, Math.max(0,window.innerHeight-48))+"px";
-    var st=floatState[d.id]; if(st){ st.x=el.offsetLeft; st.y=el.offsetTop; st.w=el.offsetWidth; }
+    fitFloat(el);
   });
   saveFloat();
 }
@@ -7141,7 +7383,7 @@ function bindAltPanel(root, p){
     else if(a==="collect") advanceMonth();
     else if(a==="next"){ var nx=S.props.find(function(q){return !q.vacant&&q.stage!=="closed"&&q.stage!=="dead";}); if(nx){ S.sel=nx.id; S.view="floor"; syncSegs(); } render(); }
   }; });
-  root.querySelectorAll("[data-vc]").forEach(function(b){ b.onclick=function(){ if(typeof phStartCall==="function"){ phStartCall(p.id, (typeof sellerPerson==="function")?sellerPerson(p).key:null); if(typeof phOpen==="function") phOpen("ringing"); } else startVoiceCall(p.id); }; });
+  root.querySelectorAll("[data-vc]").forEach(function(b){ b.onclick=function(){ callSellerPath(p.id); }; }); /* the one shared call path (item 5) */
   root.querySelectorAll("[data-offer]").forEach(function(b){ b.onclick=function(){ openOfferModal(p.id); }; });
   root.querySelectorAll("[data-boots]").forEach(function(b){ b.onclick=function(){ actBoots(p.id); }; });
   root.querySelectorAll("[data-more]").forEach(function(b){ b.onclick=function(){
@@ -7168,7 +7410,7 @@ window.__floatAPI={
     var st=floatState[id]; if(st&&st.collapsed){ st.collapsed=false; saveFloat(); applyFloatState(el); }
     el.classList.remove("hidden");
   },
-  reset:function(){ floatState={}; saveFloat(); PANELS.forEach(function(d){ var el=panelEl(d.id); if(el){ el.classList.remove("is-floating","is-pinned","is-collapsed"); el.style.left=""; el.style.top=""; el.style.width=""; el.style.maxHeight=""; el.style.setProperty("--pfs","15px"); var pin=el.querySelector(".fc-pin"); if(pin) pin.classList.remove("on"); } }); var alt=document.getElementById("panelAlt"); if(alt) alt.remove(); }
+  reset:function(){ floatState={}; saveFloat(); PANELS.forEach(function(d){ var el=panelEl(d.id); if(el){ el.classList.remove("is-floating","is-pinned","is-collapsed"); el.style.left=""; el.style.top=""; el.style.width=""; el.style.height=""; el.style.maxHeight=""; el.style.setProperty("--pfs","15px"); var pin=el.querySelector(".fc-pin"); if(pin) pin.classList.remove("on"); } }); var alt=document.getElementById("panelAlt"); if(alt) alt.remove(); }
 };
 function addResetButton(){
   var ctl=document.querySelector("#gameWrap .controls"); if(!ctl||document.getElementById("btnResetLayout")) return;
@@ -9840,9 +10082,9 @@ function vfxTick(now){
   var groundMat=T3.staticMats&&T3.staticMats.ground;
   if(T3.pocketGroup&&VFX.groundKey!==T3.pocketKey){ VFX.groundKey=T3.pocketKey; T3.pocketGroup.traverse(function(o){ if(o.isMesh&&o.geometry&&o.geometry.type==="PlaneGeometry"&&o.material&&o.material.map) VFX.groundMat=o.material; }); }
   if(VFX.groundMat) groundMat=VFX.groundMat;
-  if(groundMat){ groundMat.roughness=1-VFX.wet*0.78; tintMat(groundMat,"_gTint",0.34,0.16); } /* gloss floor is un-notched: full wet = roughness 0.22 + a third darker, so streets read WET at every quality level */
-  if(T3.lotMat){ T3.lotMat.roughness=1-VFX.wet*0.6; tintMat(T3.lotMat,"_lTint",0.2,0.34); }
-  VFX.pudMat.opacity=VFX.wet*0.62;
+  if(groundMat){ groundMat.roughness=1-VFX.wet*0.85; tintMat(groundMat,"_gTint",0.34,0.16); } /* gloss floor is un-notched: full wet = roughness 0.15 + a third darker, so streets read WET at every quality level (visibility repair pass: deepened from 0.78 — matte streets on a wet=1 rain day were the item-1 complaint) */
+  if(T3.lotMat){ T3.lotMat.roughness=1-VFX.wet*0.7; tintMat(T3.lotMat,"_lTint",0.2,0.34); }
+  VFX.pudMat.opacity=VFX.wet*0.85;
   var pudC=_vfxHor.clone(); if(ph==="night"||ph==="dusk") pudC.lerp(new THREE.Color(T3.lampHex||0xffc36b), 0.35);
   VFX.pudMat.color.copy(pudC);
   if(VFX.puddles.length&&T3.pocketKey!==VFX.pudKey){ VFX.pudKey=T3.pocketKey;
@@ -9943,7 +10185,7 @@ setInterval(function(){ try{ vfxAddControl(); }catch(e){} },1200);
    · WX: live weather state — condition, precip layers alive and
      visible, wetness, lamp glow, and whether the floor gate is open
      (the value that silently killed rain when it read false). */
-var BUILD_STAMP="20270101-2045-BOOTFIX1";
+var BUILD_STAMP="20270101-2156-VISFIX1";
 window.__sysWriters=window.__sysWriters||{};
 window.__regWriter=function(sys,id){ var w=window.__sysWriters[sys]||(window.__sysWriters[sys]=[]); if(w.indexOf(id)<0) w.push(id); };
 __regWriter("lamp","vfxTick"); __regWriter("fog","vfxTick"); __regWriter("sun","vfxTick"); __regWriter("windows","vfxTick"); __regWriter("precip","vfx-3d");
@@ -12000,9 +12242,9 @@ function pwxMakePrecip(count, mode, shell){
   var geo=pwxInstanced(count, pwxRand4);
   var mat=new THREE.ShaderMaterial({
     uniforms:{ uTime:{value:0}, uTex:{value: mode? PWX.flakeTex : PWX.streakTex},
-      uCenter:{value:new THREE.Vector3()}, uBox:{value:new THREE.Vector3(30,22,30)},
+      uCenter:{value:new THREE.Vector3()}, uBox:{value:new THREE.Vector3(42,24,42)},
       uCamPos:{value:new THREE.Vector3()}, uCamFwd:{value:new THREE.Vector3(0,0,-1)}, uCamRight:{value:new THREE.Vector3(1,0,0)}, uCamUp:{value:new THREE.Vector3(0,1,0)},
-      uWind:{value:new THREE.Vector2(0.6,0.15)}, uGust:{value:0}, uFocal:{value:26}, uExposure:{value:0.24},
+      uWind:{value:new THREE.Vector2(0.6,0.15)}, uGust:{value:0}, uFocal:{value:26}, uExposure:{value:0.34},
       uIntensity:{value:1}, uBgDim:{value:1}, uLampGlow:{value:0},
       uLamp0:{value:new THREE.Vector3(0,-99,0)}, uLamp1:{value:new THREE.Vector3(0,-99,0)}, uLamp2:{value:new THREE.Vector3(0,-99,0)},
       uHeight:{value:null}, uHmCenter:{value:new THREE.Vector3()}, uHmSize:{value:40}, uHmCamY:{value:40}, uHmNear:{value:1}, uHmFar:{value:80},
@@ -12040,7 +12282,10 @@ function pwxMakePrecip(count, mode, shell){
       "  vec3 viewDir=p-uCamPos; float dist=length(viewDir); viewDir/=max(dist,0.001);",
       "  float coc=clamp(abs(dist-uFocal)/max(uFocal,1.0), 0.0, 1.4);",
       "  float sizeMul=1.0+coc*1.7;",
-      "  float wdt= uMode>0.5? mix(0.05,0.16,sizeC) : mix(0.035,0.08,sizeC);",
+      "  float band=floor(sizeC*2.99);",
+      "  float wMul= uMode>0.5? 1.0 : (band<0.5? 0.62 : (band<1.5? 1.0 : 1.7));",
+      "  float aMul= uMode>0.5? 1.0 : (band<0.5? 0.55 : (band<1.5? 0.9 : 1.3));",
+      "  float wdt= uMode>0.5? mix(0.05,0.16,sizeC) : mix(0.05,0.115,sizeC)*wMul;",
       "  float len= uMode>0.5? wdt : speed*uExposure;",
       "  if(uShell>0.5){ wdt*=4.2; len*=4.2; sizeMul=1.0; }",
       "  vec3 axis=normalize(vel);",
@@ -12053,8 +12298,8 @@ function pwxMakePrecip(count, mode, shell){
       "  lamp+=14.0/(1.0+dot(p-uLamp2,p-uLamp2)*0.10);",
       "  vLight=clamp(lamp*uLampGlow, 0.0, 1.2);",
       "  float farFade= uShell>0.5? 1.0 : 1.0-smoothstep(uBox.x*0.40, uBox.x*0.60, length(p.xz-uCenter.xz));",
-      "  float baseA= uMode>0.5? 0.85 : 0.5;",
-      "  vAlpha=baseA*uIntensity*farFade*groundFade/(1.0+coc*1.5);",
+      "  float baseA= uMode>0.5? 0.85 : 0.8;",
+      "  vAlpha=baseA*uIntensity*farFade*groundFade/(1.0+coc*1.5)*(uShell>0.5? 1.0 : aMul);",
       "  if(uShell>0.5) vAlpha*=0.13;",
       "  vSoft=coc;",
       "  vec3 wp=p+right*(position.x*wdt*sizeMul)+axis*(position.y*len*sizeMul);",
@@ -12071,9 +12316,9 @@ function pwxMakePrecip(count, mode, shell){
       "  a*=mix(1.0, 0.45, clamp(vSoft,0.0,1.0)*0.7);",
       "  vec3 cool= uMode>0.5? vec3(0.96,0.98,1.0) : vec3(0.70,0.79,0.90);",
       "  vec3 col=mix(cool, vec3(1.18,1.03,0.80), clamp(vLight,0.0,1.0));",
-      "  col*= (0.35+0.65*uBgDim) + vLight*0.85;",
+      "  col*= (0.52+0.48*uBgDim) + vLight*0.85;",
       "  if(a<0.003) discard;",
-      "  gl_FragColor=vec4(col, a*(0.45+0.55*uBgDim));",
+      "  gl_FragColor=vec4(col, a*(0.62+0.38*uBgDim));",
       "}"
     ].join("\n"),
     transparent:true, depthWrite:false, blending:THREE.NormalBlending
@@ -12104,9 +12349,9 @@ function pwxMakeSplashes(count){
       "  vec3 base=uCenter+vec3(cos(a1)*rr, 0.0, sin(a1)*rr);",
       "  float sy=pwxSurfY(base.xz);",
       "  base.y=sy+0.045;",
-      "  float sc=mix(0.05,0.17,vPh)*(0.7+aSeed.z*0.6);",
+      "  float sc=mix(0.10,0.30,vPh)*(0.7+aSeed.z*0.6);",
       "  vec3 wp=base+vec3(position.x*sc, 0.02*vPh, position.z*sc);",
-      "  vUv=uv; vA=(1.0-vPh)*0.8*uIntensity;",
+      "  vUv=uv; vA=(1.0-vPh)*0.95*uIntensity;",
       "  gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.0);",
       "}"
     ].join("\n"),
@@ -12351,10 +12596,18 @@ window.__pwxReport=function(){
 .tabbar button,.ops-tab{text-transform:uppercase}
 /* contextual fade: in calm floor play the HUD collapses to the goal
    line + clock (the persistent pair); everything else whispers */
-#hud .dl,#hud .cashbig,.controls,.floor-ctrls,.topstrip .sim-badge,#demandBars,#overlayLegend{transition:opacity .45s ease}
-body.hud-calm #hud .dl,body.hud-calm #hud .cashbig,body.hud-calm .controls,body.hud-calm .floor-ctrls,body.hud-calm .topstrip .sim-badge,body.hud-calm #demandBars,body.hud-calm #overlayLegend{opacity:.13;pointer-events:none}
-body.hud-calm #hud .dl:hover,body.hud-calm #hud .cashbig:hover{opacity:1;pointer-events:auto}
-#hudSummon{position:fixed;right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));z-index:64;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:99px;padding:5px 12px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.55;min-height:2.1rem}
+#hud .dl,#hud .cashbig,.controls,.floor-ctrls,.topstrip .sim-badge,#demandBars,#overlayLegend,.ops{transition:opacity .45s ease}
+body.hud-calm #hud .dl,body.hud-calm #hud .cashbig,body.hud-calm .controls,body.hud-calm .floor-ctrls,body.hud-calm .topstrip .sim-badge,body.hud-calm #demandBars,body.hud-calm #overlayLegend,body.hud-calm .ops{opacity:.13;pointer-events:none}
+body.hud-calm #hud .dl:hover,body.hud-calm #hud .cashbig:hover,body.hud-calm .controls:hover,body.hud-calm .ops:hover{opacity:1;pointer-events:auto}
+/* VISIBILITY REPAIR (item 4): the summon pill sat at z-index 64 UNDER
+   the ops bar (70) it was meant to restore — painted over and
+   unclickable exactly when needed. It now rides at 79 (above every
+   HUD bar, below modals), and the ops bar keeps right-side clearance
+   so the pill never covers the bar's own Day readout. The calm set
+   above also gains .ops itself: dismiss now clears the FULL bar —
+   tabs, Call Seller and all — not everything except the bar. */
+.ops{padding-right:92px}
+#hudSummon{position:fixed;right:10px;bottom:calc(10px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));z-index:79;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:99px;padding:5px 12px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.55;min-height:2.1rem}
 #hudSummon:hover{opacity:1;color:var(--ink)}
 body:not(.in-game) #hudSummon{display:none}
 .note-more{font-size:11.5px;color:var(--muted);padding:2px 2px 0}
@@ -12383,11 +12636,24 @@ body:not(.in-game) #hudSummon{display:none}
   function poke(){ lastAct=Date.now(); }
   ["pointermove","pointerdown","keydown","wheel","touchstart"].forEach(function(ev){ window.addEventListener(ev, poke, {passive:true}); });
   var btn=document.createElement("button");
-  btn.id="hudSummon"; btn.type="button"; btn.textContent="HUD";
-  btn.title="Summon the full HUD (or press H)";
-  btn.addEventListener("click", function(){ summonUntil=Date.now()+3500; poke(); });
+  btn.id="hudSummon"; btn.type="button"; btn.textContent="Hide HUD";
+  btn.title="Hide or restore the full HUD bar (or press H)";
+  /* VISIBILITY REPAIR (item 4): summon used to be a 3.5-second peek
+     with no dismiss at all, and the auto-calm path never faded the
+     ops bar — so the dismiss/summon keys "did not clear the bar" in
+     the live drive. The control is now a true toggle: Hide dismisses
+     the full HUD (ops bar included) until Show restores it; a manual
+     state wins over the Fade/Always/Minimal setting and over the
+     idle timer until it is toggled back. */
+  var dismissed=false;
+  function toggleHud(){
+    if(document.body.classList.contains("hud-calm")||dismissed){ dismissed=false; summonUntil=Date.now()+10*60*1000; }
+    else { dismissed=true; summonUntil=0; }
+    poke();
+  }
+  btn.addEventListener("click", toggleHud);
   document.body.appendChild(btn);
-  window.addEventListener("keydown", function(e){ if(e.key==="h"||e.key==="H"){ if(!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) summonUntil=Date.now()+3500; } });
+  window.addEventListener("keydown", function(e){ if(e.key==="h"||e.key==="H"){ if(!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) toggleHud(); } });
   function visible(el){ if(!el) return false; var r=el.getBoundingClientRect(); var cs=getComputedStyle(el); return cs.display!=="none"&&cs.visibility!=="hidden"&&r.width>0&&r.height>0; }
   function busy(){
     if(document.querySelector(".modal.open")) return true;
@@ -12401,12 +12667,14 @@ body:not(.in-game) #hudSummon{display:none}
   setInterval(function(){
     var inGame=visible(document.getElementById("gameWrap"));
     document.body.classList.toggle("in-game", inGame);
-    if(!inGame){ document.body.classList.remove("hud-calm"); return; }
-    if(mode==="always"){ document.body.classList.remove("hud-calm"); return; }
+    if(!inGame){ document.body.classList.remove("hud-calm"); dismissed=false; btn.textContent="Hide HUD"; return; }
     var summoned=Date.now()<summonUntil;
+    if(summoned) dismissed=false;
     var idle=Date.now()-lastAct>5000;
-    var calm= !busy() && !summoned && (mode==="minimal" || idle);
+    var calm= dismissed || (mode!=="always" && !busy() && !summoned && (mode==="minimal" || idle));
     document.body.classList.toggle("hud-calm", calm);
+    btn.textContent= calm? "Show HUD" : "Hide HUD";
+    btn.setAttribute("aria-pressed", calm? "true":"false");
   }, 700);
   /* HUD setting in the picker settings surface */
   function hudSetting(){
