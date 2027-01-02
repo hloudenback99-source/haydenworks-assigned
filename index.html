@@ -3575,7 +3575,18 @@ function advanceMonth(){
 }
 
 /* ================= 3D FLOOR (Three.js) ================= */
-let T3=null, use3D=false;
+/* var, NOT let (boot-forensics pass, Jan 1, 2027): the SAME defect the
+   Dec 31 pass fixed for S, never swept to T3. vfxEnsure, PWX.build,
+   buildLife, sanitizeBuildingParts, vfxHouseFx and the prop audit all
+   guard on window.T3 — a let binding never becomes a window property,
+   so window.T3 was ALWAYS undefined and every one of those guards
+   silently failed on the live signed-in path: the VFX tick returned
+   before its first line of weather work every frame (PWX never built,
+   wetness and lamp glow never rose), ambient life never spawned, the
+   parts validator never ran. The floor itself used the bare binding
+   and rendered, which is why the game looked alive while every system
+   layered on window.T3 was dead. var puts T3 on window, as they assume. */
+var T3=null, use3D=false;
 function isDarkMode(){ try{ return !!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches); }catch(e){ return false; } }
 function lotPos(idx){
   const nb=S&&S.mapObj;
@@ -9932,7 +9943,7 @@ setInterval(function(){ try{ vfxAddControl(); }catch(e){} },1200);
    · WX: live weather state — condition, precip layers alive and
      visible, wetness, lamp glow, and whether the floor gate is open
      (the value that silently killed rain when it read false). */
-var BUILD_STAMP="20270101-2012-PWX1";
+var BUILD_STAMP="20270101-2045-BOOTFIX1";
 window.__sysWriters=window.__sysWriters||{};
 window.__regWriter=function(sys,id){ var w=window.__sysWriters[sys]||(window.__sysWriters[sys]=[]); if(w.indexOf(id)<0) w.push(id); };
 __regWriter("lamp","vfxTick"); __regWriter("fog","vfxTick"); __regWriter("sun","vfxTick"); __regWriter("windows","vfxTick"); __regWriter("precip","vfx-3d");
@@ -9950,7 +9961,13 @@ function diagDupCount(){
 function diagText(){
   var parts=["BUILD <b>"+BUILD_STAMP+"</b>", "dup <b>"+diagDupCount()+"</b>"];
   try{ var pa=(typeof window.__placementAudit==="function")?window.__placementAudit():null;
-    if(pa&&pa.geo&&pa.geo.report){ var r=pa.geo.report;
+    /* __geoAudit returns a PER-MAP dictionary ({mapId: report}); the
+       readout used to read pa.geo.report as if it were one report, so
+       PLACE printed "—" on every build no matter how healthy the audit
+       was. Read the current map's own report. */
+    var curMap=(typeof S!=="undefined"&&S&&S.mapId)?S.mapId:null;
+    var geoRep=(pa&&pa.geo)?(curMap?pa.geo[curMap]:pa.geo.report):null;
+    if(pa&&geoRep){ var r=geoRep;
       var gv=(r.overlaps||0)+(r.roadIntrusions||0)+(r.junctionViolations||0)+(r.frontageMismatch||0);
       var pv=(pa.props&&pa.props.live)?pa.props.live.count:0;
       var pf=pa.parts?((pa.parts.dropped||0)+(pa.parts.hidden||0)+(pa.parts.untilted||0)):0;
@@ -9967,6 +9984,22 @@ function diagText(){
     parts.push("wx <b>"+(w?w.label:"—")+"</b> · layers <b>"+layers+"</b> · wet <b>"+(rep?rep.wet:0)+"</b> · lamp <b>"+(rep?rep.lampGlow:0)+"</b> · floor <b>"+(fv?"open":"SHUT")+"</b>");
     parts.push("scale <b>1u = 4.6m</b> · car <b>4.5m</b> · lamp <b>7.4m</b> · res. road <b>7.4m</b> · lot lines <b>solver</b>");
   }catch(e){ parts.push("wx <b>err</b>"); }
+  /* SYS (boot-forensics pass): every shipped system reports its alive
+     state BY NAME, so a dead system is visible on screen instead of
+     inferred. creator = the elevated creator (brand board present);
+     reminders = the phone inbox app; hud = fade/summon/mode system;
+     pwx = particle-weather layers alive; lamps/cars = the live floor's
+     own dressing counts. */
+  try{
+    var sys=[];
+    sys.push("creator <b>"+((typeof window.__showCompanyCreator==="function"&&typeof window.__showCompanyView==="function")?"elevated":"MISSING")+"</b>");
+    sys.push("reminders <b>"+((typeof phRenderReminders==="function")?"on":"MISSING")+"</b>");
+    sys.push("hud <b>"+((document.getElementById("hudSummon")||document.getElementById("hudModeSel"))?"on":"MISSING")+"</b>");
+    sys.push("pwx <b>"+((window.PWX&&PWX.built)?(PWX.aliveLayers+" layers"):"DEAD")+"</b>");
+    sys.push("lamps <b>"+((window.T3&&T3.lights3d)?T3.lights3d.length:0)+"</b>");
+    sys.push("cars <b>"+((window.T3&&T3.cars)?T3.cars.length:0)+"</b>");
+    parts.push("sys "+sys.join(" · "));
+  }catch(e){ parts.push("sys <b>err</b>"); }
   return parts.join(" &nbsp;|&nbsp; ");
 }
 function diagUpdate(){ var t=null;
@@ -9974,7 +10007,16 @@ function diagUpdate(){ var t=null;
     if(t==null) t=diagText(); el.innerHTML=t; });
 }
 setInterval(function(){ try{ diagUpdate(); }catch(e){} },1000);
-window.__diag=function(){ return { build:BUILD_STAMP, dup:diagDupCount(), text:diagText() }; };
+window.__diag=function(){ var sys={};
+  try{ sys.creator=(typeof window.__showCompanyCreator==="function"&&typeof window.__showCompanyView==="function")?"elevated":"missing";
+    sys.reminders=(typeof phRenderReminders==="function")?"on":"missing";
+    sys.hud=(document.getElementById("hudSummon")||document.getElementById("hudModeSel"))?"on":"missing";
+    sys.pwxBuilt=!!(window.PWX&&PWX.built); sys.pwxLayers=window.PWX?PWX.aliveLayers:0;
+    sys.lamps=(window.T3&&T3.lights3d)?T3.lights3d.length:0;
+    sys.cars=(window.T3&&T3.cars)?T3.cars.length:0;
+    sys.vfxBuilt=!!(window.VFX&&VFX.built); sys.windowT3=typeof window.T3;
+  }catch(e){ sys.err=String(e&&e.message||e); }
+  return { build:BUILD_STAMP, dup:diagDupCount(), sys:sys, text:diagText() }; };
 /* ---------- weather mechanics ---------- */
 function wxWalkBlocked(){
   var w=wxToday(); if(!w) return null;
