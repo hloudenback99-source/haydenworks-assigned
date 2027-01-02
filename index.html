@@ -1508,7 +1508,7 @@ function geoSolve(nb){
   if(!nb) return {lots:[], amb:[], infill:[], report:{buildings:0}};
   if(GEO_CACHE[nb.id]) return GEO_CACHE[nb.id];
   const pk=pocketOf(nb);
-  const empty={lots:[], amb:[], infill:[], report:{buildings:0, playable:0, ambPlaced:0, ambTotal:0, infillPlaced:0, infillTotal:0, dropped:0, dropsByReason:{}, overlaps:0, roadIntrusions:0, fronting:0, frontingPct:0, setbackRange:null, ratioRange:null, ratioMedian:null, ratioPlayable:null, ratioLot:null, padOverlaps:0, playableConflicts:0, yawDevMax:null, yawDevMean:null, yawDevLotMax:null, setbackSDMax:null, setbackSDMean:null, frontageGaps:0, frontageGapMax:0, junctionViolations:0}};
+  const empty={lots:[], amb:[], infill:[], report:{buildings:0, playable:0, ambPlaced:0, ambTotal:0, infillPlaced:0, infillTotal:0, dropped:0, dropsByReason:{}, overlaps:0, roadIntrusions:0, fronting:0, frontingPct:0, setbackRange:null, ratioRange:null, ratioMedian:null, ratioPlayable:null, ratioLot:null, padOverlaps:0, playableConflicts:0, yawDevMax:null, yawDevMean:null, yawDevLotMax:null, setbackSDMax:null, setbackSDMean:null, frontageGaps:0, frontageGapMax:0, junctionViolations:0, frontageMismatch:0}};
   if(!pk){ GEO_CACHE[nb.id]=empty; return empty; }
   const pw=pocketWorld(nb), sc=pocketScale(nb), segs=geoSegsFor(nb);
   const segsByRoad={}; segs.forEach(function(s){ (segsByRoad[s.road]=segsByRoad[s.road]||[]).push(s); });
@@ -1553,38 +1553,44 @@ function geoSolve(nb){
     const np=placed.filter(function(p){ return Math.hypot(p.x-c.x,p.z-c.z)<reach+p.obb.r; });
     return {placed:np, segs:segsNear(c.x,c.z,cr+kr+0.7)};
   }
-  /* ---- ambient candidates: surveyed rectangles, front snapped to the
-     street through the four occupancy-preserving orientations ---- */
+  /* ---- ambient candidates: surveyed rectangles, front LOCKED to the
+     frontage street (placement-residue pass, live grades Jan 1, 2027).
+     ONE RULE FOR EVERY BUILDING, corner lots included: the assigned
+     frontage street owns the building. The model's windowed front, its
+     driveway apron and its sidewalk all belong to frontSeg's street,
+     and the model's yaw IS that street's tangent (rot = F.rot). The
+     old code let the surveyed polygon pick its own best face across
+     nearby segments — the face could address a chord of a DIFFERENT
+     street than the assigned frontage (Maplewood: windowed fronts on
+     the curved street, sidewalk + driveways on the main road, one
+     blank wall to its own street), and it kept raw polygon yaw
+     whenever the face search was ambiguous or the footprint was large
+     (Tower Grove South: two tall houses standing diagonal to Arsenal's
+     block). The polygon now decides ONLY the w/d swap: if the street
+     addresses the footprint's side axis, width and depth trade places
+     so the street-facing extent stays the surveyed one. Yaw never
+     comes from the polygon again — when polygon yaw and street tangent
+     disagree by more than a few degrees, the street wins, always. */
   const ambCands=[];
   (pk.amb||[]).forEach(function(a,bi){
     const w0=Math.max(0.55,a[2]/1000*pw.w), d0=Math.max(0.55,a[3]/1000*pw.h);
     const x=(a[0]/1000-0.5)*pw.w, z=(0.5-a[1]/1000)*pw.h, dataRot=a[4]||0;
     const cand={kind:"amb", idx:bi, x:x, z:z, rot:dataRot, w:w0, d:d0, obbOff:0, wallW:w0, frontSeg:null, setback:0, fn:null, dir:null};
     const F=geoFrontFor(segs,x,z,0,0);
-    if(F){ /* the fronted street is the one the surveyed face actually
-       addresses: search the segments near the building (its own street
-       may curve — the face addresses a different chord of it) for the
-       (face, segment) pair with the smallest angle, distance breaking
-       ties; the nearest segment is only the fallback */
+    if(F){
+      cand.frontSeg=F.seg; cand.dir=F.dir; cand.frontN=F.n;
       const t=dataRot*Math.PI/180, c=Math.cos(t), s=Math.sin(t);
-      const faces=[ {n:[s,c], rot:dataRot, swap:false}, {n:[-s,-c], rot:dataRot+180, swap:false},
-                    {n:[c,-s], rot:dataRot+90, swap:true}, {n:[-c,s], rot:dataRot-90, swap:true} ];
-      const nearList=segsNear(x,z,7); let bf=faces[0], ba=1e18, bF=F, bDist=1e18;
-      const seenRoad={};
-      nearList.forEach(function(sg){ const hit=geoPtSeg(x,z,sg); if(hit.d>(F?geoPtSeg(x,z,F.seg).d:0)+3.2) return;
-        const key=sg.road+":"+(Math.round(hit.t*4)); if(seenRoad[key]) return; seenRoad[key]=1;
-        const fh=geoFrontHit({seg:sg, d:hit.d}, x, z, 0, 0);
-        faces.forEach(function(f){ const ang=Math.acos(clamp(f.n[0]*fh.fn[0]+f.n[1]*fh.fn[1],-1,1))*180/Math.PI;
-          if(ang<ba-0.5||(Math.abs(ang-ba)<=0.5&&hit.d<bDist)){ ba=ang; bf=f; bF=fh; bDist=hit.d; } });
-      });
-      cand.frontSeg=bF.seg; cand.dir=bF.dir; cand.frontN=bF.n;
-      const isLarge=Math.max(w0,d0)>5.5;
-      if(!(isLarge&&ba>25)){ cand.rot=bf.rot; if(bf.swap){ cand.w=d0; cand.d=w0; cand.wallW=d0; } }
-      else if(bf.swap){ cand.wallW=d0; } /* kept orientation: frontage is still the best face's width */
-      const fr=cand.rot*Math.PI/180, fnx=Math.sin(fr), fnz=Math.cos(fr);
-      cand.fn=[fnx,fnz];
-      const fx=x+fnx*cand.d/2, fz=z+fnz*cand.d/2;
-      cand.setback=(fx-bF.seg.x1)*bF.n[0]+(fz-bF.seg.z1)*bF.n[1]-bF.seg.half; /* line-based: feeds the street medians the preshift targets use */
+      /* polygon axes in world space: front axis (local +Z) = (s,c),
+         side axis (local +X) = (c,-s). The street's front direction
+         F.fn decides which axis the street addresses. */
+      const dotFront=Math.abs(s*F.fn[0]+c*F.fn[1]);
+      const dotSide=Math.abs(c*F.fn[0]-s*F.fn[1]);
+      const swap=dotSide>dotFront;
+      cand.rot=F.rot; /* STREET WINS: yaw is the frontage tangent, locked */
+      if(swap){ cand.w=d0; cand.d=w0; cand.wallW=d0; }
+      cand.fn=[F.fn[0],F.fn[1]];
+      const fx=x+F.fn[0]*cand.d/2, fz=z+F.fn[1]*cand.d/2;
+      cand.setback=(fx-F.seg.x1)*F.n[0]+(fz-F.seg.z1)*F.n[1]-F.seg.half; /* line-based: feeds the street medians the preshift targets use */
     }
     ambCands.push(cand);
   });
@@ -1761,7 +1767,16 @@ function geoSolve(nb){
   ambOrder.forEach(function(cand){
     const ns=nearSets(cand, Math.hypot(cand.w,cand.d)/2, 2.2);
     const res=geoResolve(cand, ns.placed, ns.segs, pads);
-    if(res.clean){ const p=finalize(cand,res,null); p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,0); sol.amb[cand.idx]=p; placed.push(p); }
+    if(res.clean){ const p=finalize(cand,res,null); p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,0);
+      /* FULL-LIST RE-VERIFICATION (placement-residue pass): the
+         resolver scores against a segment SUBSET sampled at the
+         candidate's original position, but it may move the candidate
+         up to 2.2 units — into a segment the subset never contained
+         (one Greater Ville house clipped a corridor by 0.17 this
+         way while scoring "clean"). Ambient and infill placements
+         are only accepted if they are clean against EVERY segment. */
+      if(geoConflicts(p.obb, [], segs, null).hard===0){ sol.amb[cand.idx]=p; placed.push(p); }
+      else { sol.amb[cand.idx]={kind:"amb", idx:cand.idx, dropped:true}; drops.push({kind:"amb", idx:cand.idx, reason:"road-full"}); } }
     else { sol.amb[cand.idx]={kind:"amb", idx:cand.idx, dropped:true}; 
       drops.push({kind:"amb", idx:cand.idx, reason:res.cf.road>0?(res.cf.ov>0?"overlap+road":"road"):"overlap"}); }
   });
@@ -1770,7 +1785,9 @@ function geoSolve(nb){
     if(infillPlaced>=130){ sol.infill.push({kind:"infill", idx:cand.idx, dropped:true, cap:true}); return; }
     const ns=nearSets(cand, Math.hypot(cand.w,cand.d)/2, 1.8);
     const res=geoResolve(cand, ns.placed, ns.segs, pads);
-    if(res.clean){ const p=finalize(cand,res,null); p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,0); sol.infill.push(p); placed.push(p); infillPlaced++; }
+    if(res.clean){ const p=finalize(cand,res,null); p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,0);
+      if(geoConflicts(p.obb, [], segs, null).hard===0){ sol.infill.push(p); placed.push(p); infillPlaced++; } /* full-list re-verification, as for ambient above */
+      else { sol.infill.push({kind:"infill", idx:cand.idx, dropped:true}); drops.push({kind:"infill", idx:cand.idx, reason:"road-full"}); } }
     else { sol.infill.push({kind:"infill", idx:cand.idx, dropped:true});
       drops.push({kind:"infill", idx:cand.idx, reason:res.cf.road>0?(res.cf.ov>0?"overlap+road":"road"):"overlap"}); }
   });
@@ -1793,6 +1810,26 @@ function geoSolve(nb){
       const obb=geoOBB(nx,nz,p.w,p.d,p.rot,p.obbOff);
       if(geoConflicts(obb, others, segs, null).hard===0){ p.x=nx; p.z=nz; p.obb=obb; break; } }
   });
+  /* ---- SIDE AGREEMENT (placement-residue pass, item 1): a candidate
+     can drift around the END of a short frontage chord while resolving
+     and come to rest on the opposite side of the segment's line from
+     the point its front normal was computed at — the model then faces
+     AWAY from its frontage street (front on one side, sidewalk and
+     driveway on the other: the Maplewood failure in its purest form,
+     ~7-15 infill per map). Recompute the segment normal toward the
+     FINAL position for every placement; if the model's front points
+     away from the street, rotate the placement 180°. A rectangle's
+     OBB is identical under a 180° turn, so the flip cannot create a
+     conflict — it only turns the windowed front to its street. ---- */
+  placed.forEach(function(p){ if(!p.frontSeg) return; const s=p.frontSeg;
+    const sdx=s.x2-s.x1, sdz=s.z2-s.z1, sL=Math.hypot(sdx,sdz)||1;
+    let nx=-sdz/sL, nz=sdx/sL;
+    const qp=geoPtSeg(p.obb.x,p.obb.z,s);
+    if(nx*(p.obb.x-qp.qx)+nz*(p.obb.z-qp.qz)<0){ nx=-nx; nz=-nz; } /* n: segment -> house */
+    const fr=p.rot*Math.PI/180, fnx=Math.sin(fr), fnz=Math.cos(fr);
+    if(fnx*(-nx)+fnz*(-nz)<0) p.rot+=180;
+    p.frontN=[nx,nz];
+  });
   /* ---- finalize setbacks + driveways, then an independent recount ---- */
   placed.forEach(function(p){
     const fr=p.rot*Math.PI/180, fnx=Math.sin(fr), fnz=Math.cos(fr); p.fn=[fnx,fnz];
@@ -1810,7 +1847,7 @@ function geoSolve(nb){
   const ratios=[], ratiosPlay=[], ratiosLot=[];
   /* RES-0045 B8 validation: yaw deviation from the frontage tangent,
      per-run setback SD, frontage gaps, junction violations */
-  const yawDevs=[], yawDevsLot=[], sbByRoadPlaced={}, sbByRoadGen={}; let jxnViol=0;
+  const yawDevs=[], yawDevsLot=[], sbByRoadPlaced={}, sbByRoadGen={}; let jxnViol=0, frontMismatch=0;
   for(let i=0;i<placed.length;i++){ const p=placed[i];
     intrusions+=geoIntrudeCount(p.obb, segs);
     for(let j=i+1;j<placed.length;j++){ if(geoOverlap(p.obb, placed[j].obb, GEO_GAP)) overlaps++; }
@@ -1819,6 +1856,22 @@ function geoSolve(nb){
       const devDeg=Math.acos(cosA)*180/Math.PI;
       yawDevs.push(devDeg); if(p.kind!=="amb") yawDevsLot.push(devDeg);
       if(devDeg<=15) frontN++;
+      /* FRONTAGE/MODEL-FRONT AGREEMENT (placement-residue pass): the
+         Maplewood failure's exact signature is a front normal that
+         disagrees with the frontage segment's own normal (model front
+         on one street, frontage strip on another). Recompute the
+         segment normal toward the house from the segment geometry
+         and compare with the placement's fn. (Nearest-street and
+         ray-cast variants were tried and discarded: both fire false
+         positives on ordinary corner/polyline geometry — a wall near
+         a chord joint is legitimately "closer" to the cross street,
+         and a diagonal street can sweep a lot's front corner without
+         being its frontage.) */
+      { const sdx2=s.x2-s.x1, sdz2=s.z2-s.z1, sL2=Math.hypot(sdx2,sdz2)||1;
+        let enx=-sdz2/sL2, enz=sdx2/sL2; /* the chord's own perpendicular (projection-point normals skew at chord ends) */
+        const qp2=geoPtSeg(p.obb.x,p.obb.z,s);
+        if(enx*(p.obb.x-qp2.qx)+enz*(p.obb.z-qp2.qz)<0){ enx=-enx; enz=-enz; } /* orient toward the house */
+        if(p.fn[0]*(-enx)+p.fn[1]*(-enz)<0.9986) frontMismatch++; }
       const jhit=geoPtSeg(p.obb.x,p.obb.z,s);
       const houseSized2=p.w*p.d<=16&&Math.max(p.w,p.d)<=5.5;
       if(p.setback!=null&&houseSized2){ /* SD per block FACE: one road, one side, houses only */
@@ -1885,7 +1938,7 @@ function geoSolve(nb){
     setbackSDGenMax:sbSDsGen.length?Math.round(Math.max.apply(null,sbSDsGen)*100)/100:null,
     setbackSDGenMean:sbSDsGen.length?Math.round(meanOf(sbSDsGen)*100)/100:null,
     frontageGaps:gapCount, frontageGapMax:Math.round(gapMax*100)/100,
-    junctionViolations:jxnViol };
+    junctionViolations:jxnViol, frontageMismatch:frontMismatch };
   GEO_CACHE[nb.id]=sol;
   return sol;
 }
@@ -2098,7 +2151,18 @@ function drawPocketBase(g,nb,T,opts){
      legible band and the grid reads as a grid. Winter Park's Park Ave
      paints in brick, per the real street, with angled-parking ticks. */
   const _roadsByClass=pk.roads.slice().sort(function(a,b){ return a[0]-b[0]; });
-  _roadsByClass.forEach(function(r){ if(r[0]<1.3) return; g.strokeStyle=dark?"#4d5a66":"#c7ced1"; g.lineWidth=Math.max(2.2,roadSectionF(r[0])*T.pw); pocketLine(g,T,r[1]); });
+  /* SIDEWALK FOLLOWS THE FRONT (placement-residue pass): the section
+     underlay (sidewalk ribbon) is painted for every street a building
+     actually FRONTS, not only class >= 1.3 streets. A house whose model
+     front, driveway and frontage street are a minor curved street gets
+     its sidewalk on THAT street (Maplewood's row faced the curved
+     street while the only ribbon ran behind them on the main road).
+     Unfronted alleys/service ways still get no ribbon. */
+  let _frontedRoads=null;
+  function _isFronted(r){ if(_frontedRoads===null){ _frontedRoads={};
+      try{ const _solF=geoSolve(nb); [_solF.lots,_solF.amb,_solF.infill].forEach(function(list){ (list||[]).forEach(function(p){ if(p&&!p.dropped&&p.frontSeg) _frontedRoads[p.frontSeg.road]=1; }); }); }catch(e){} }
+    return !!_frontedRoads[pk.roads.indexOf(r)]; }
+  _roadsByClass.forEach(function(r){ if(r[0]<1.3&&!_isFronted(r)) return; g.strokeStyle=dark?"#4d5a66":"#c7ced1"; g.lineWidth=Math.max(2.2,roadSectionF(r[0])*T.pw); pocketLine(g,T,r[1]); });
   _roadsByClass.forEach(function(r,ri){ const rnd=seededRand(seedFor(nb.id+"|asph|"+ri)); const l=dark? 15+rnd()*7 : 30+rnd()*9; const isParkAve=(nb.id==="winter-park"&&r[0]>=1.9); g.strokeStyle=isParkAve?(dark?"rgb(96,52,40)":"rgb(156,84,62)"):"rgb("+Math.round(l*0.92)+","+Math.round(l*0.98)+","+Math.round(l*1.1)+")"; g.lineWidth=Math.max(1.4,roadAsphaltF(r[0])*T.pw); pocketLine(g,T,r[1]); });
   if(nb.id==="winter-park"){ /* angled parking ticks along Park Ave's brick run */
     g.strokeStyle=dark?"rgba(240,235,225,.4)":"rgba(250,248,240,.65)"; g.lineWidth=Math.max(1,T.pw*0.0016);
@@ -3736,6 +3800,39 @@ function roadSamples(nb,count,seedSalt,minGap){
   }
   return out;
 }
+/* ================= PROP / DRESSING ROAD-CORRIDOR EXCLUSION =================
+   (placement-residue pass, live grade: a grey utility box standing in
+   the centre of an Oak Park north–south road). Street furniture and
+   dressing props obey the SAME corridor rule as buildings: a prop's
+   base circle must clear every carriageway — distance from the road
+   centreline at least half the carriageway plus the prop's own radius.
+   Every roadside placement below (lamps, street trees, crossing
+   signals, yard/park trees) derives its offset from the sampled
+   street's OWN section via roadCorridorHalf / propClearOfRoad instead
+   of a flat constant — the old flat lamp offset (1.15) sat inside the
+   carriageway of every primary/arterial street (half 1.5–1.76), and
+   the crossing signals' blind +1.2/+1.2 diagonal could land mid-road.
+   Parked cars are vehicles at the kerb lane and moving traffic is
+   traffic; neither is dressing. window.__propAudit() re-checks every
+   placed lamp/tree/car position against this rule on demand. */
+const PROP_SEG_CACHE={};
+function propSegsFor(nb){ if(!nb) return []; if(PROP_SEG_CACHE[nb.id]) return PROP_SEG_CACHE[nb.id];
+  const segs=geoSegsFor(nb); PROP_SEG_CACHE[nb.id]=segs; return segs; }
+function roadCorridorHalf(w){ const s=geoRoadSection(w==null?1.3:w); return s.cw/2+s.sw; } /* centreline -> back of sidewalk */
+function carriageHalf(w){ return geoRoadSection(w==null?1.3:w).cw/2; } /* centreline -> carriageway edge */
+function propClearOfRoad(nb,x,z,rad){ const segs=propSegsFor(nb);
+  for(let i=0;i<segs.length;i++){ const s=segs[i];
+    if(geoPtSegD(x,z,s)<carriageHalf(s.cls)+ (rad||0) - 1e-6) return false; }
+  return true; }
+window.__propAudit=function(){ const out={};
+  NB.forEach(function(nb){ const segs=propSegsFor(nb); out[nb.id]={segs:segs.length}; });
+  if(window.T3&&S&&S.mapObj){ const nb=S.mapObj, bad=[];
+    function scan(list,kind,rad){ (list||[]).forEach(function(o,i){ const p=o.position||o; const x=p.x, z=p.z;
+      if(x==null||z==null) return; if(!propClearOfRoad(nb,x,z,rad)) bad.push(kind+"#"+i); }); }
+    scan(T3.lights3d,"lamp",0.1); scan(T3.trees,"tree",0.2);
+    out.live={map:nb.id, violations:bad, count:bad.length};
+  }
+  return out; };
 function buildStaticScene(){
   const dark=isDarkMode();
   T3.staticMats={
@@ -3817,10 +3914,14 @@ function buildPocketLayer(){
     /* GEO PLACEMENT: driveway strip from the road edge to the front wall
        where the solver's placement has one (setback long enough to park) */
     const _gp=_sol.lots[i];
-    if(_gp&&_gp.hasDrive){ const _len=(_gp.setback||0)+0.3, _fr=(_gp.rot||0)*Math.PI/180, _fx=Math.sin(_fr), _fz=Math.cos(_fr);
+    if(_gp&&_gp.hasDrive){ /* apron anchored to the SOLVER placement
+       itself (not the pad's copy of it), so house model, apron and
+       frontage street can never diverge: the apron leaves the model's
+       own front wall along its own front direction toward frontSeg */
+      const _len=(_gp.setback||0)+0.3, _fr=(_gp.rot||0)*Math.PI/180, _fx=Math.sin(_fr), _fz=Math.cos(_fr);
       const _dc=(_gp.frontOff||1)+_len/2-0.06, _ox=Math.min(0.9,_gp.w*0.22), _rx=Math.cos(_fr), _rz=-Math.sin(_fr);
       const drv=new THREE.Mesh(new THREE.BoxGeometry(0.66,0.024,_len), _driveMat);
-      drv.position.set(pos.x+_fx*_dc+_rx*_ox, 0.172, pos.z+_fz*_dc+_rz*_ox); drv.rotation.y=_fr; drv.receiveShadow=true; grp.add(drv); }
+      drv.position.set(_gp.x+_fx*_dc+_rx*_ox, 0.172, _gp.z+_fz*_dc+_rz*_ox); drv.rotation.y=_fr; drv.receiveShadow=true; grp.add(drv); }
   }
   /* ambient parcel lines: one merged LineSegments, faint — drawn at the
      solver's placements so the lines agree with the buildings standing */
@@ -4002,6 +4103,7 @@ function buildPocketLayer(){
       const win=new THREE.Mesh(new THREE.PlaneGeometry(wdt*0.22,bh*0.3), ambWinMat);
       win.position.set((wi===0?-1:1)*wdt*0.24, bh*0.55, dep/2+0.012); bg2.add(win);
     }
+    bg2.userData.isBuilding=true; /* tagged for the part validator below */
     bg2.position.set(_pl.x, 0.02, _pl.z);
     bg2.rotation.y=(_pl.rot||0)*Math.PI/180;
     if(_pl.hasDrive){ const _dlen=(_pl.setback||0)+0.3;
@@ -4030,7 +4132,10 @@ function buildPocketLayer(){
   /* seeded street/yard trees along the real roads, up to the per-map cap —
      they cast real shadows now, like the pocket trees */
   roadSamples(nb, 20, "|trees", 70).forEach(function(smp,i){
-    const tr=makeTree(smp.x + smp.nx*2.6, smp.z - smp.ny*2.6, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
+    /* corridor-safe street trees: offset from THIS street's own
+       section (back of sidewalk + verge), never a flat constant */
+    const tOff=roadCorridorHalf(smp.w)+0.55;
+    const tr=makeTree(smp.x + smp.nx*tOff, smp.z - smp.ny*tOff, 0.8+(i%3)*0.16, kindFor(i+3), 100+i);
     grp.add(tr); T3.trees.push(tr); regFol(tr);
   });
   if(T3.dressingCounts) T3.dressingCounts.trees=T3.trees.length;
@@ -4040,7 +4145,12 @@ function buildPocketLayer(){
      light points run out (Ferguson ships none), capped per map */
   if(T3.lights3d.length<14){
     roadSamples(nb, 14-T3.lights3d.length, "|lamps", 95).forEach(function(smp){
-      const l=makeStreetlight(smp.x + smp.nx*1.15, smp.z - smp.ny*1.15);
+      /* corridor-safe lamps: the old flat 1.15 offset stood INSIDE the
+         carriageway of primary/arterial streets (carriageway half
+         1.3–1.5, corridor half up to 1.76) — the pole now sits just
+         behind this street's own sidewalk band, arm over the kerb */
+      const lOff=roadCorridorHalf(smp.w)+0.15;
+      const l=makeStreetlight(smp.x + smp.nx*lOff, smp.z - smp.ny*lOff);
       l.rotation.y=Math.atan2(smp.nx,-smp.ny);
       grp.add(l); T3.lights3d.push(l);
     });
@@ -4051,7 +4161,117 @@ function buildPocketLayer(){
   if(nb.id==="tower-grove-south"){ try{ buildParkFence(grp, nb, pw); }catch(e){} }
   try{ buildGeometryCorrections(grp, nb, pw); }catch(e){}
   if(typeof buildLife==="function"){ try{ buildLife(grp, nb); }catch(e){} }
+  /* building-part validation: no floating/tilted detached parts */
+  if(typeof sanitizeBuildingParts==="function"){ try{ sanitizeBuildingParts(); }catch(e){} }
 }
+/* ================= BUILDING-PART VALIDATION (placement-residue pass) =================
+   Live grade: a large pale-grey flat slab floated/tilted in the air
+   east of Arkansas Ave near Arsenal St (Tower Grove South), detached
+   from any building. The rule, enforced here at build time on every
+   tagged building group (ambient, infill, playable houses): NO part
+   renders with its base above the lot pad while touching nothing, and
+   no slab-like part renders tilted off its lot's yaw. Method: per
+   building group, world AABBs of every mesh; parts that touch (AABBs
+   intersect, 0.07 tolerance) form the building; the largest component
+   IS the building. A part outside it whose base sits above pad height
+   (0.34) is detached: a flat slab (roof-cap class) is dropped onto the
+   building's roofline; anything else is hidden. A slab-like box part
+   (wide, thin) with > ~26° of x/z tilt has its tilt zeroed (yaw kept).
+   Legitimately elevated structures are untouched by construction:
+   porch roofs touch their columns, chimneys/dormers intersect the
+   roof AABB, the parking deck's slabs touch its columns, the trestle
+   and station are not building groups. The counts land on
+   T3.partAudit and window.__partAudit() / __placementAudit(). */
+function sanitizeBuildingParts(){
+  if(typeof THREE==="undefined"||!window.T3) return null;
+  var audit={checked:0, dropped:0, hidden:0, untilted:0, groups:0};
+  var groups=[];
+  if(T3.pocketGroup) T3.pocketGroup.traverse(function(o){ if(o.userData&&o.userData.isBuilding) groups.push(o); });
+  (T3.houseGroups||[]).forEach(function(g){ groups.push(g); });
+  audit.groups=groups.length;
+  groups.forEach(function(g){
+    var meshes=[]; g.traverse(function(o){ if(o.isMesh) meshes.push(o); });
+    if(!meshes.length) return;
+    try{ g.updateWorldMatrix(true,true); }catch(e){ return; }
+    var boxes=meshes.map(function(m){ return {m:m, b:new THREE.Box3().setFromObject(m)}; });
+    var parent=boxes.map(function(_,i){ return i; });
+    function find(a){ while(parent[a]!==a){ parent[a]=parent[parent[a]]; a=parent[a]; } return a; }
+    for(var i=0;i<boxes.length;i++) for(var j=i+1;j<boxes.length;j++){
+      var ab=boxes[i].b.clone(); ab.expandByScalar(0.07);
+      if(ab.intersectsBox(boxes[j].b)){ var ra=find(i), rb=find(j); if(ra!==rb) parent[ra]=rb; } }
+    var compSize={}, compTop={};
+    boxes.forEach(function(e,i){ var r=find(i); compSize[r]=(compSize[r]||0)+1; if(compTop[r]==null||e.b.max.y>compTop[r]) compTop[r]=e.b.max.y; });
+    var mainRoot=0, mainN=-1; Object.keys(compSize).forEach(function(r){ if(compSize[+r]>mainN){ mainN=compSize[+r]; mainRoot=+r; } });
+    /* GROUNDED test, stricter than the component test: a part counts
+       as supported only if a chain of UNEXPANDED AABB intersections
+       leads from it to a part that actually touches the ground. The
+       expanded components above forgive micro-gaps between touching
+       parts; this one catches a floater whose world AABB merely
+       grazes a rotated neighbour's AABB corner. Chimneys (embedded
+       in the roof AABB), dormers, porch roofs (touching columns) and
+       deck slabs (touching columns) all stay grounded. */
+    var rp=boxes.map(function(_,i){ return i; });
+    function rfind(a){ while(rp[a]!==a){ rp[a]=rp[rp[a]]; a=rp[a]; } return a; }
+    /* touch test in FRAME space: world AABBs of rotated boxes overlap
+       at corners the boxes never touch (a slab hovering 0.1 off a
+       rotated building's face reads as "intersecting"), so support is
+       tested by expressing each part's own box in the other part's
+       local frame, both directions — the face-separation cases that
+       placement errors actually produce are all caught this way. */
+    function localBoxOf(m){ var g=m.geometry; if(!g) return null; if(!g.boundingBox) g.computeBoundingBox(); return g.boundingBox; }
+    function frameOverlap(a,b){ var ba=localBoxOf(a), bb=localBoxOf(b); if(!ba||!bb) return false;
+      var m=new THREE.Matrix4().multiplyMatrices(new THREE.Matrix4().copy(b.matrixWorld).invert(), a.matrixWorld);
+      var mnx=1e18,mny=1e18,mnz=1e18,mxx=-1e18,mxy=-1e18,mxz=-1e18, v=new THREE.Vector3();
+      for(var cx=0;cx<2;cx++) for(var cy=0;cy<2;cy++) for(var cz=0;cz<2;cz++){
+        v.set(cx?ba.max.x:ba.min.x, cy?ba.max.y:ba.min.y, cz?ba.max.z:ba.min.z).applyMatrix4(m);
+        if(v.x<mnx)mnx=v.x; if(v.y<mny)mny=v.y; if(v.z<mnz)mnz=v.z; if(v.x>mxx)mxx=v.x; if(v.y>mxy)mxy=v.y; if(v.z>mxz)mxz=v.z; }
+      var pad=0.02;
+      return mnx<=bb.max.x+pad&&mxx>=bb.min.x-pad&&mny<=bb.max.y+pad&&mxy>=bb.min.y-pad&&mnz<=bb.max.z+pad&&mxz>=bb.min.z-pad; }
+    function partsTouch(a,b){ return frameOverlap(a,b)&&frameOverlap(b,a); }
+    for(var i2=0;i2<boxes.length;i2++) for(var j2=i2+1;j2<boxes.length;j2++){
+      if(partsTouch(boxes[i2].m, boxes[j2].m)){ var ra2=rfind(i2), rb2=rfind(j2); if(ra2!==rb2) rp[ra2]=rb2; } }
+    var rootGrounded={};
+    boxes.forEach(function(e,i){ if(e.b.min.y<=0.34) rootGrounded[rfind(i)]=true; });
+    boxes.forEach(function(e,i){ e.grounded=!!rootGrounded[rfind(i)]; });
+    var groundedTop=0; boxes.forEach(function(e){ if(e.grounded&&e.b.max.y>groundedTop) groundedTop=e.b.max.y; });
+    boxes.forEach(function(e,i){ audit.checked++;
+      var bottom=e.b.min.y, height=e.b.max.y-e.b.min.y;
+      var wide=Math.max(e.b.max.x-e.b.min.x, e.b.max.z-e.b.min.z);
+      var detached=!e.grounded;
+      /* TILT RULE, applied only to parts already suspicious (detached
+         or floating): a wide, thin BOX part tilted past ~26° has its
+         tilt zeroed. Dimensions come from the GEOMETRY, not the AABB
+         (a tilted slab's AABB is taller than the slab). Attached,
+         grounded parts are never touched — awnings are planes, roofs
+         are custom geometry, and no legitimately sloped box part in a
+         building group is both wide and thin, so the rule cannot
+         flatten a real roof or awning. */
+      var geo=e.m.geometry, gp=(geo&&geo.parameters)||null;
+      if((detached||bottom>0.34)&&geo&&geo.type==="BoxGeometry"&&gp&&Math.min(gp.width||9,gp.height||9,gp.depth||9)<0.35&&Math.max(gp.width||0,gp.height||0,gp.depth||0)>1.0&&(Math.abs(e.m.rotation.x)>0.45||Math.abs(e.m.rotation.z)>0.45)){
+        e.m.rotation.x=0; e.m.rotation.z=0; audit.untilted++;
+        try{ e.b=new THREE.Box3().setFromObject(e.m); bottom=e.b.min.y; height=e.b.max.y-e.b.min.y; wide=Math.max(e.b.max.x-e.b.min.x, e.b.max.z-e.b.min.z); }catch(err){} }
+      if(!detached||bottom<=0.34) return;
+      if(height<0.4&&wide>0.8){
+        /* land on the highest grounded surface the part actually
+           overhangs (>= 25% horizontal overlap) — dropping onto the
+           group's highest point regardless would perch a wide slab
+           on a chimney; with no surface under it, hide it instead */
+        var fArea=Math.max(0.01,(e.b.max.x-e.b.min.x)*(e.b.max.z-e.b.min.z)), landTop=null;
+        boxes.forEach(function(o){ if(o===e||!o.grounded) return;
+          var ox=Math.min(e.b.max.x,o.b.max.x)-Math.max(e.b.min.x,o.b.min.x), oz=Math.min(e.b.max.z,o.b.max.z)-Math.max(e.b.min.z,o.b.min.z);
+          if(ox>0&&oz>0&&(ox*oz)/fArea>=0.25&&(landTop==null||o.b.max.y>landTop)) landTop=o.b.max.y; });
+        if(landTop!=null){ e.m.position.y+=(landTop+0.01)-bottom; audit.dropped++; }
+        else { e.m.visible=false; audit.hidden++; } }
+      else { e.m.visible=false; audit.hidden++; }
+    });
+  });
+  T3.partAudit=audit;
+  return audit;
+}
+window.__partAudit=function(){ return (window.T3&&T3.partAudit)||null; };
+window.__placementAudit=function(){ return { geo:(typeof window.__geoAudit==="function")?window.__geoAudit():null,
+  props:(typeof window.__propAudit==="function")?window.__propAudit():null,
+  parts:(typeof window.__partAudit==="function")?window.__partAudit():null }; };
 /* ================= GEOMETRY CORRECTIONS: DENSITY, PARKS, RAIL, EDGES =================
    Second half of the fidelity correction, called once per pocket from
    buildPocketLayer. Everything derives from the pocket's own data:
@@ -4118,6 +4338,7 @@ function buildGeometryCorrections(grp, nb, pw){
     if(pl.hasDrive){ const _dlen=(pl.setback||0)+0.3;
       const drv3=new THREE.Mesh(new THREE.BoxGeometry(0.66,0.03,_dlen), new THREE.MeshStandardMaterial({color:0xb4b7ae, roughness:.95}));
       drv3.position.set(Math.min(0.9,w*0.22), 0.015, d/2+_dlen/2-0.06); drv3.receiveShadow=true; g2.add(drv3); }
+    g2.userData.isBuilding=true; /* tagged for the part validator below */
     g2.position.set(pl.x,0.02,pl.z); g2.rotation.y=(pl.rot||0)*Math.PI/180;
     grp.add(g2); infillCount++;
   });
@@ -4137,7 +4358,7 @@ function buildGeometryCorrections(grp, nb, pw){
     while(placed<wantT&&guard++<wantT*30){
       const u=mnx+rnd()*(mxx-mnx), v=mny+rnd()*(mxy-mny);
       if(!pointInPoly(u,v,gp)) continue;
-      if(distToRoads(pk,u,v)<16) continue;
+      if(distToRoads(pk,u,v)<42) continue; /* corridor exclusion (residue pass): 42 pocket units ≈ 1.9 world — a trunk never stands in a carriageway, even where a park polygon meets an arterial */
       const wp3=toWorld(u,v); const tr=makeCanopyTree(wp3[0],wp3[1],0.95+rnd()*0.55,rnd);
       grp.add(tr); if(!T3.trees) T3.trees=[]; T3.trees.push(tr); placed++; parkTrees++;
     }
@@ -4145,7 +4366,7 @@ function buildGeometryCorrections(grp, nb, pw){
   let yardTrees=0, yGuard=0;
   while(yardTrees<16&&yGuard++<500){
     const u=60+rnd()*880, v=60+rnd()*880;
-    if(distToRoads(pk,u,v)<26) continue;
+    if(distToRoads(pk,u,v)<40) continue; /* corridor exclusion (residue pass): ≈1.85 world from any centreline — clear of every carriageway + sidewalk band */
     let bad=false; (pk.grn||[]).forEach(function(gp){ if(pointInPoly(u,v,gp)) bad=true; });
     (pk.wat||[]).forEach(function(wp){ if(pointInPoly(u,v,wp)) bad=true; });
     ambC.forEach(function(a){ if(Math.hypot(a[0]-u,a[1]-v)<a[2]*0.7) bad=true; });
@@ -4371,7 +4592,7 @@ function buildParkFence(grp, nb, pw){
     const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz); if(len<1.1) continue;
     const ang=Math.atan2(dx,dz), mx=(a[0]+b[0])/2, mz=(a[1]+b[1])/2;
     const wall=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.52,len), stone);
-    wall.position.set(mx,0.36,mz); wall.rotation.y=ang; wall.castShadow=true; wall.receiveShadow=true; fg.add(wall);
+    wall.position.set(mx,0.27,mz); wall.rotation.y=ang; wall.castShadow=true; wall.receiveShadow=true; fg.add(wall); /* base grounded at 0.01 (was 0.36 centre = a 0.10 hover along the whole run) */
     const rail=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.05,len), iron);
     rail.position.set(mx,1.06,mz); rail.rotation.y=ang; fg.add(rail);
     const nB=Math.min(26,Math.floor(len/0.7));
@@ -4601,6 +4822,7 @@ function sync3D(){
     T3.houseGroups.forEach(function(g){ T3.scene.remove(g); });
     T3.houseGroups=[]; T3.pickables=[];
     S.props.forEach(function(p,i){ const g=createHouseGroup(p,i); T3.scene.add(g); T3.houseGroups.push(g); T3.pickables.push(g.userData.body,g.userData.roof,g.userData.found,g.userData.signBoard,g.userData.dirtMesh); if(g.userData.gable) T3.pickables.push(g.userData.gable); });
+    if(typeof sanitizeBuildingParts==="function"){ try{ sanitizeBuildingParts(); }catch(e){} }
   }
   T3.houseGroups.forEach(function(g){
     const p=prop(g.userData.propId); if(!p) return; const u=g.userData;
@@ -7088,7 +7310,11 @@ window.buildLife=function(grp, nb){
     lifeMovers.push({obj:train, path:rp, dist:0, speed:1.9, off:0, kind:"train", cars:train.children.slice(1)});
     /* crossing signals where the rail passes near road points */
     var placed=0;
-    pk.roads.forEach(function(r){ if(placed>=2) return; var a=r[1]; for(var i=0;i+1<a.length;i+=2){ var wx=(a[i]/1000-0.5)*pw.w, wz=(0.5-a[i+1]/1000)*pw.h; var near=pathAt(rp, rp.total*0.5, 0); if(Math.hypot(wx-near.x,wz-near.z)<7){ var sig=new THREE.Group(); var pole=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,2.2,5), new THREE.MeshStandardMaterial({color:0x39434e})); pole.position.y=1.1; sig.add(pole); var lamp=new THREE.Mesh(new THREE.SphereGeometry(0.11,6,5), new THREE.MeshBasicMaterial({color:0xff3b30})); lamp.position.y=2.25; sig.add(lamp); sig.position.set(wx+1.2,0.1,wz+1.2); lg.add(sig); T3.crossingLamp=T3.crossingLamp||lamp; placed++; break; } } });
+    pk.roads.forEach(function(r){ if(placed>=2) return; var a=r[1]; for(var i=0;i+1<a.length;i+=2){ var wx=(a[i]/1000-0.5)*pw.w, wz=(0.5-a[i+1]/1000)*pw.h; var near=pathAt(rp, rp.total*0.5, 0); if(Math.hypot(wx-near.x,wz-near.z)<7){ var sig=new THREE.Group(); var pole=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,2.2,5), new THREE.MeshStandardMaterial({color:0x39434e})); pole.position.y=1.1; sig.add(pole); var lamp=new THREE.Mesh(new THREE.SphereGeometry(0.11,6,5), new THREE.MeshBasicMaterial({color:0xff3b30})); lamp.position.y=2.25; sig.add(lamp); /* corridor exclusion (residue pass): the old blind +1.2/+1.2 diagonal could plant the signal mid-carriageway — it now stands off THIS road's own corridor, on the side away from the rail line */
+        var sdx=0,sdz=1; if(a[i+3]!=null){ var wx2=(a[i+2]/1000-0.5)*pw.w, wz2=(0.5-a[i+3]/1000)*pw.h; var sL=Math.hypot(wx2-wx,wz2-wz)||1; sdx=(wx2-wx)/sL; sdz=(wz2-wz)/sL; }
+        var snx=-sdz, snz=sdx; if((near.x-wx)*snx+(near.z-wz)*snz>0){ snx=-snx; snz=-snz; }
+        var sOff=(typeof roadCorridorHalf==="function"?roadCorridorHalf(r[0]):1.2)+0.35;
+        sig.position.set(wx+snx*sOff,0.1,wz+snz*sOff); lg.add(sig); T3.crossingLamp=T3.crossingLamp||lamp; placed++; break; } } });
     T3.hasTrain=true;
   } else { T3.hasTrain=false; }
   /* sky traffic: plane flyovers + occasional helicopter (never an airport) */
@@ -8793,8 +9019,16 @@ function wxApply(){
   var w=wxToday(); if(!w) return;
   var grade=ov.querySelector(".wx-grade"), precip=ov.querySelector(".wx-precip");
   var g="", cls="";
-  if(w.state==="rain"||w.state==="storm"){ g="linear-gradient(180deg, rgba(38,54,72,.34), rgba(24,36,50,.42))"; cls="wx-rain"; var cv=document.getElementById("floor3dCanvas"); if(cv) cv.style.filter="brightness(.9) saturate(.88)"; }
-  else if(w.state==="snow"){ g="linear-gradient(180deg, rgba(238,244,250,.20), rgba(220,232,244,.26))"; cls="wx-snow"; var cv2=document.getElementById("floor3dCanvas"); if(cv2) cv2.style.filter="brightness(1.07) saturate(.92)"; }
+  /* PRECIPITATION IS 3D-ONLY (weather-visibility pass, live grade):
+     the old DOM .wx-rain layer was a repeating-linear-gradient with a
+     fixed 26px period — literally ONE uniform sheet of evenly spaced
+     diagonal streaks painted OVER the canvas, which is exactly what
+     the live grade reported no matter what the 3D layers did beneath
+     it. The overlay now carries only the colour grade; every drop,
+     flake and splash the player sees is a 3D layer with real parallax
+     depth (vfxEnsure). Same for snow's uniform CSS dot fields. */
+  if(w.state==="rain"||w.state==="storm"){ g="linear-gradient(180deg, rgba(38,54,72,.34), rgba(24,36,50,.42))"; cls=""; var cv=document.getElementById("floor3dCanvas"); if(cv) cv.style.filter="brightness(.9) saturate(.88)"; }
+  else if(w.state==="snow"){ g="linear-gradient(180deg, rgba(238,244,250,.20), rgba(220,232,244,.26))"; cls=""; var cv2=document.getElementById("floor3dCanvas"); if(cv2) cv2.style.filter="brightness(1.07) saturate(.92)"; }
   else if(w.state==="fog"){ g="linear-gradient(180deg, rgba(205,214,222,.42), rgba(190,200,210,.5))"; cls=""; var cv3=document.getElementById("floor3dCanvas"); if(cv3) cv3.style.filter="brightness(.97) saturate(.8) blur(.4px)"; }
   else if(w.state==="heatwave"){ g="linear-gradient(180deg, rgba(240,170,60,.13), rgba(230,130,40,.10))"; cls=""; var cv4=document.getElementById("floor3dCanvas"); if(cv4) cv4.style.filter=""; }
   else if(w.state==="coldsnap"){ g="linear-gradient(180deg, rgba(120,160,220,.16), rgba(90,130,200,.12))"; cls=""; var cv5=document.getElementById("floor3dCanvas"); if(cv5) cv5.style.filter="brightness(1.0) saturate(.9)"; }
@@ -8883,7 +9117,7 @@ var VFX={ notch:0, baseNotch:0, mode:(function(){ try{ return localStorage.getIt
 if(["high","medium","low"].indexOf(VFX.mode)>=0) VFX.baseNotch={high:0,medium:1,low:2}[VFX.mode];
 window.__gfxSet=function(m){ VFX.mode=m; if(["high","medium","low"].indexOf(m)>=0) VFX.baseNotch={high:0,medium:1,low:2}[m]; VFX.notch=VFX.baseNotch; try{ localStorage.setItem("assigned-gfx",m); }catch(e){} vfxApplyNotch(); };
 window.__vfxReport=function(){ var rc=function(p){ return p?p.count:0; };
-  return { fps:Math.round(VFX.fps), quality:VFX.mode, notch:VFX.notch, rain:rc(VFX.rainNear)+rc(VFX.rainMid)+rc(VFX.rainFar), snow:rc(VFX.snowPts)+rc(VFX.snowNear), spray:rc(VFX.spray), shadow:(window.T3&&T3.sun)?T3.sun.shadow.mapSize.x:0, wet:Math.round(VFX.wet*100)/100, snowDepth:VFX.snowDepth, snowAcc:Math.round(VFX.snowAcc*100)/100, snowCover:Math.round(VFX.snowCover*100)/100, gust:Math.round(VFX.gust*100)/100, intensity:Math.round(VFX.inten*100)/100, fog:Math.round(VFX.fogAmt*100)/100, cover:Math.round(VFX.cover*100)/100, cold:Math.round(VFX.coldAmt*100)/100 }; };
+  return { fps:Math.round(VFX.fps), quality:VFX.mode, notch:VFX.notch, rain:rc(VFX.rainNear)+rc(VFX.rainMid)+rc(VFX.rainFar), snow:rc(VFX.snowPts)+rc(VFX.snowNear), spray:rc(VFX.spray), shadow:(window.T3&&T3.sun)?T3.sun.shadow.mapSize.x:0, wet:Math.round(VFX.wet*100)/100, lampGlow:Math.round((VFX.lampGlow||0)*100)/100, splashes:VFX.splashes?VFX.splashes.filter(function(r){return !r.userData.off;}).length:0, puddles:VFX.puddles?VFX.puddles.length:0, snowDepth:VFX.snowDepth, snowAcc:Math.round(VFX.snowAcc*100)/100, snowCover:Math.round(VFX.snowCover*100)/100, gust:Math.round(VFX.gust*100)/100, intensity:Math.round(VFX.inten*100)/100, fog:Math.round(VFX.fogAmt*100)/100, cover:Math.round(VFX.cover*100)/100, cold:Math.round(VFX.coldAmt*100)/100 }; };
 function vfxTex(kind){
   var c=document.createElement("canvas");
   if(kind==="streak"){ c.width=8; c.height=64; var g=c.getContext("2d"); var gr=g.createLinearGradient(0,0,0,64); gr.addColorStop(0,"rgba(190,215,235,0)"); gr.addColorStop(0.5,"rgba(200,222,242,.9)"); gr.addColorStop(1,"rgba(190,215,235,0)"); g.fillStyle=gr; g.fillRect(3,0,2,64); }
@@ -8967,22 +9201,28 @@ function vfxEnsure(){
   /* rain layers + snow: THREE rain depths for parallax (near/mid/far),
      vertex-tinted so streaks catch lamp light; snow in two depths —
      far fine flakes, near flakes large and soft */
-  VFX.rainNear=vfxVC(vfxPoints(900, 74, 34, vfxTex("streak"), 1.5, 0.55, 0xffffff)); sc.add(VFX.rainNear);
-  VFX.rainMid=vfxVC(vfxPoints(1100, 105, 37, vfxTex("streak"), 1.8, 0.42, 0xffffff)); sc.add(VFX.rainMid);
-  VFX.rainFar=vfxVC(vfxPoints(1400, 150, 40, vfxTex("streak"), 2.1, 0.32, 0xffffff)); sc.add(VFX.rainFar);
+  /* LAYERED DEPTH THAT READS AT GAMEPLAY ZOOM (weather-visibility
+     pass): the three depths now differ the way real depth differs —
+     near drops are LARGE, bright and fast; far drops are small, dim,
+     blue-shifted and slow. The shipped sizes ran the other way (far
+     largest) at near-identical opacity/speed, so the layers fused
+     into one sheet at the normal camera distance. */
+  VFX.rainNear=vfxVC(vfxPoints(900, 74, 34, vfxTex("streak"), 2.3, 0.72, 0xffffff)); sc.add(VFX.rainNear);
+  VFX.rainMid=vfxVC(vfxPoints(1100, 105, 37, vfxTex("streak"), 1.7, 0.5, 0xffffff)); sc.add(VFX.rainMid);
+  VFX.rainFar=vfxVC(vfxPoints(1400, 150, 40, vfxTex("streak"), 1.25, 0.34, 0xffffff)); VFX.rainFar.material.color.set(0xaec6dd); sc.add(VFX.rainFar);
   VFX.snowPts=vfxPoints(1100, 120, 36, vfxTex("flake"), 0.45, 0.85, 0xffffff); sc.add(VFX.snowPts);
   VFX.snowNear=vfxPoints(240, 46, 26, vfxTex("flake"), 1.5, 0.95, 0xffffff); sc.add(VFX.snowNear);
   /* ground spray: fine mist kicked up off wet streets in heavy rain */
   VFX.spray=vfxPoints(260, 95, 0.9, vfxTex("flake"), 0.5, 0, 0xdfe9f2); sc.add(VFX.spray);
   /* splash rings: streets, lawns AND roofs (roof hits are placed on the
      playable houses' roofs by the tick) */
-  VFX.splashes=[]; var ringGeo=new THREE.RingGeometry(0.09,0.13,12);
+  VFX.splashes=[]; var ringGeo=new THREE.RingGeometry(0.13,0.19,14);
   for(var si=0;si<54;si++){ var rm=new THREE.MeshBasicMaterial({ color:0xdcebf5, transparent:true, opacity:0, depthWrite:false, side:THREE.DoubleSide });
-    var ring=new THREE.Mesh(ringGeo, rm); ring.rotation.x=-Math.PI/2; ring.position.y=0.06; ring.userData.ph=Math.random(); sc.add(ring); VFX.splashes.push(ring); }
+    var ring=new THREE.Mesh(ringGeo, rm); ring.rotation.x=-Math.PI/2; ring.position.y=0.06; ring.userData.ph=Math.random(); ring.userData.padY=(si%2===0); sc.add(ring); VFX.splashes.push(ring); } /* ring sized up (visibility pass): at gameplay zoom the old 0.13 ring peaked under 0.35 world units across — a few pixels. padY rings ride at pad-top height so lawn splashes are not swallowed by the lot pads */
   /* puddles + a lamp-glint plane on each (the mirror of lamps/windows) */
   VFX.puddles=[]; VFX.pudGlints=[]; var pudMat=new THREE.MeshStandardMaterial({ color:0x9db8cc, roughness:0.05, metalness:0.15, transparent:true, opacity:0 });
   var glintTex=vfxTex("glow");
-  for(var pi=0;pi<10;pi++){ var pud=new THREE.Mesh(new THREE.CircleGeometry(0.8+Math.random()*1.1, 16), pudMat); pud.rotation.x=-Math.PI/2; pud.position.y=0.045; pud.scale.y=0.6; sc.add(pud); VFX.puddles.push(pud);
+  for(var pi=0;pi<14;pi++){ var pud=new THREE.Mesh(new THREE.CircleGeometry(1.1+Math.random()*1.3, 16), pudMat); pud.rotation.x=-Math.PI/2; pud.position.y=0.045; pud.scale.y=0.6; sc.add(pud); VFX.puddles.push(pud);
     var gm=new THREE.MeshBasicMaterial({ map:glintTex, color:0xffc36b, transparent:true, opacity:0, depthWrite:false, blending:THREE.AdditiveBlending });
     var gl=new THREE.Mesh(new THREE.PlaneGeometry(2.4,1.3), gm); gl.rotation.x=-Math.PI/2; gl.position.y=0.055; sc.add(gl); VFX.pudGlints.push(gl); }
   VFX.pudMat=pudMat;
@@ -9001,9 +9241,15 @@ function vfxApplyNotch(){
   if(!VFX.built||!window.T3) return;
   var n=VFX.notch;
   var setCount=function(p, frac){ if(!p) return; p.userData.nfrac=frac; var c=Math.floor(p.userData.count*frac); p.geometry.setDrawRange(0,c); p.count=c; };
-  setCount(VFX.rainNear, [1,0.6,0.3][n]); setCount(VFX.rainMid, [1,0.55,0.28][n]); setCount(VFX.rainFar, [1,0.55,0.25][n]);
-  setCount(VFX.snowPts, [1,0.6,0.3][n]); setCount(VFX.snowNear, [1,0.65,0.35][n]); setCount(VFX.spray, [1,0.6,0.3][n]);
-  VFX.splashes.forEach(function(r,i){ r.userData.off=(n===2&&i>26)||(n===1&&i>40); });
+  /* QUALITY FLOOR (weather-visibility pass): the ladder's lowest notch
+     keeps the weather LEGIBLE — all three rain depths stay up at
+     roughly half density or better, splashes never switch off, and
+     wet gloss is not a quality feature at all (it lives in the tick,
+     un-notched). The ladder sheds what the brief allows it to shed:
+     counts first, then shadows and spray. */
+  setCount(VFX.rainNear, [1,0.78,0.55][n]); setCount(VFX.rainMid, [1,0.72,0.5][n]); setCount(VFX.rainFar, [1,0.68,0.45][n]);
+  setCount(VFX.snowPts, [1,0.7,0.45][n]); setCount(VFX.snowNear, [1,0.75,0.5][n]); setCount(VFX.spray, [1,0.5,0][n]);
+  VFX.splashes.forEach(function(r){ r.userData.off=false; });
   if(VFX.banks) VFX.banks.forEach(function(b,i){ b.userData.off=(n===2&&i>2); });
   var targetShadow=[2048,2048,1024][n]; /* shadow fix Dec 31: 512 over the pocket frustum smeared building shadows into blobs; the lowest notch now sheds particles/pixel-ratio and keeps 1024 */
   if(T3.sun&&T3.sun.shadow.mapSize.x!==targetShadow){ T3.sun.shadow.mapSize.set(targetShadow,targetShadow); if(T3.sun.shadow.map){ T3.sun.shadow.map.dispose(); T3.sun.shadow.map=null; } }
@@ -9049,7 +9295,7 @@ function vfxHouseFx(){
     /* snow cap from the roof's own geometry */
     try{
       if(u.roof&&u.roof.isMesh){ var cap=new THREE.Mesh(u.roof.geometry, VFX.snowCapMat); cap.position.copy(u.roof.position); cap.rotation.copy(u.roof.rotation); cap.scale.copy(u.roof.scale).multiplyScalar(1.03); cap.renderOrder=2; u.roof.parent.add(cap); fx.cap=cap; }
-      else if(u.roof&&u.roof.isGroup){ var slab=new THREE.Mesh(new THREE.BoxGeometry(M.rw,0.06,M.rd), VFX.snowCapMat); slab.position.set(0,0.26+M.bh+0.16,0); slab.renderOrder=2; g.children[0].add(slab); fx.cap=slab; }
+      else if(u.roof&&u.roof.isGroup){ var slab=new THREE.Mesh(new THREE.BoxGeometry(M.rw,0.06,M.rd), VFX.snowCapMat); slab.position.set(0,0.26+M.bh+0.16,0); slab.renderOrder=2; (u.houseParts||g.children[0]).add(slab); fx.cap=slab; } /* parented to the house-parts group BY NAME: the old g.children[0] assumption could land this flat slab on the wrong parent at the wrong height — a detached pale slab over the lot */
     }catch(e){}
     VFX.houseFx.push(fx);
   });
@@ -9075,10 +9321,17 @@ var _vfxLast=performance.now(), _vfxTop=new THREE.Color(0x5f9fd8), _vfxHor=new T
 function vfxTick(now){
   requestAnimationFrame(vfxTick);
   var dt=Math.min(0.06,(now-_vfxLast)/1000||0.016); _vfxLast=now;
-  /* FPS watchdog: sustained low fps steps the notch down; headroom steps up */
+  /* FPS watchdog: sustained low fps steps the notch down; headroom steps up.
+     WARM-UP GRACE (visibility pass): the first seconds of a session are
+     shader-compile and texture-upload jank on any GPU — stepping down
+     on that window put real-GPU sessions on a low notch before the
+     player ever saw weather, and the up-step needs 3 clean windows
+     (~7.5s) to undo it. Step-downs are ignored for the first 8s; the
+     floor in vfxApplyNotch bounds what a step-down can take away. */
   VFX.frames++; VFX.ft+=dt;
+  if(VFX.warmT==null) VFX.warmT=now+8000;
   if(VFX.ft>=2.5){ VFX.fps=VFX.frames/VFX.ft; VFX.frames=0; VFX.ft=0;
-    if(VFX.mode==="auto"){ if(VFX.fps<45&&VFX.notch<2){ VFX.notch++; vfxApplyNotch(); VFX.upStreak=0; } else if(VFX.fps>57&&VFX.notch>VFX.baseNotch){ if(++VFX.upStreak>=3){ VFX.notch--; vfxApplyNotch(); VFX.upStreak=0; } } else VFX.upStreak=0; }
+    if(VFX.mode==="auto"){ if(now>=VFX.warmT&&VFX.fps<45&&VFX.notch<2){ VFX.notch++; vfxApplyNotch(); VFX.upStreak=0; } else if(VFX.fps>57&&VFX.notch>VFX.baseNotch){ if(++VFX.upStreak>=3){ VFX.notch--; vfxApplyNotch(); VFX.upStreak=0; } } else VFX.upStreak=0; }
   }
   if(!vfxEnsure()) return;
   var onFloor=false; try{ onFloor=wxFloorVisible(); }catch(e){}
@@ -9162,11 +9415,11 @@ function vfxTick(now){
   VFX.rainNear.visible=showRain; VFX.rainMid.visible=showRain; VFX.rainFar.visible=showRain;
   if(showRain){ var inten=VFX.inten, densF=0.5+0.5*Math.min(1,inten);
     var setDens=function(p,op){ var c=Math.floor(p.userData.count*(p.userData.nfrac||1)*densF); p.geometry.setDrawRange(0,c); p.count=c; p.material.opacity=op*Math.min(1.15,inten+0.25); };
-    setDens(VFX.rainNear,0.55); setDens(VFX.rainMid,0.42); setDens(VFX.rainFar,0.32);
+    setDens(VFX.rainNear,0.72); setDens(VFX.rainMid,0.5); setDens(VFX.rainFar,0.34);
     var bendA=1.1+gustAmp*0.55;
-    vfxFall(VFX.rainNear, 26, -6.5-gustAmp, dt, false, tSec, bendA);
-    vfxFall(VFX.rainMid, 23.5, -6.5-gustAmp*0.82, dt, false, tSec+0.7, bendA*0.85);
-    vfxFall(VFX.rainFar, 21, -6.5-gustAmp*0.62, dt, false, tSec+1.4, bendA*0.7); }
+    vfxFall(VFX.rainNear, 30, -6.5-gustAmp, dt, false, tSec, bendA);
+    vfxFall(VFX.rainMid, 24.5, -6.5-gustAmp*0.82, dt, false, tSec+0.7, bendA*0.85);
+    vfxFall(VFX.rainFar, 19.5, -6.5-gustAmp*0.62, dt, false, tSec+1.4, bendA*0.7); }
   else if(VFX.rainNear.count!==Math.floor(VFX.rainNear.userData.count*(VFX.rainNear.userData.nfrac||1))) vfxApplyNotch(); /* dry: restore notch counts so the report reads true */
   VFX.snowPts.visible=showSnow; VFX.snowNear.visible=showSnow;
   if(showSnow){ vfxFall(VFX.snowPts, 1.7, 0.8+VFX.gust*0.7, dt, true, tSec); vfxFall(VFX.snowNear, 2.4, 0.9+VFX.gust*0.8, dt, true, tSec+2.2); }
@@ -9182,8 +9435,8 @@ function vfxTick(now){
       if(Math.random()<0.42&&T3.houseGroups&&T3.houseGroups.length){ var hg=T3.houseGroups[Math.floor(Math.random()*T3.houseGroups.length)], hu=hg.userData, hM=hu.modelCfg;
         if(hM){ var v=new THREE.Vector3((Math.random()-0.5)*hM.rw*0.66, 0.26+hM.bh+hM.rh*0.55, (Math.random()-0.5)*hM.rd*0.66);
           hg.localToWorld(v); ring.position.set(v.x, v.y+0.05, v.z); placedRoof=true; } }
-      if(!placedRoof){ var cx=T3.camPos?T3.camPos.x:0, cz=T3.camPos?T3.camPos.z:0; ring.position.set(cx+(Math.random()-0.5)*36, 0.06, cz+(Math.random()-0.5)*36); } }
-    var f=ring.userData.ph; ring.scale.setScalar(0.5+f*2.1); ring.material.opacity=0.4*(1-f)*Math.min(1,VFX.inten+0.3); });
+      if(!placedRoof){ var cx=T3.camPos?T3.camPos.x:0, cz=T3.camPos?T3.camPos.z:0; ring.position.set(cx+(Math.random()-0.5)*36, ring.userData.padY?0.19:0.055, cz+(Math.random()-0.5)*36); } }
+    var f=ring.userData.ph; ring.scale.setScalar(0.6+f*3.0); ring.material.opacity=0.58*(1-f)*Math.min(1,VFX.inten+0.35); });
   /* eave drip lines: run in the rain, keep dripping off a wet roof */
   vfxHouseFx();
   VFX.houseFx.forEach(function(fx){ if(!fx.drips) return;
@@ -9194,7 +9447,7 @@ function vfxTick(now){
       fx.drips.geometry.attributes.position.needsUpdate=true; } });
   /* --- wet world: surfaces darken and gloss as wet climbs, and dry
      GRADUALLY when the rain stops (puddles shrink, gloss fades) --- */
-  VFX.wet=clamp(VFX.wet+(raining&&onFloor? dt/18 : -dt/110),0,1);
+  VFX.wet=clamp(VFX.wet+(raining&&onFloor? dt/9 : -dt/110),0,1); /* wet now arrives in ~9s of rain (was 18s — streets read dry through most of a shower at default play) */
   var dayIdx=-1; try{ dayIdx=wxTodayIdx(); }catch(e){}
   if(dayIdx>=0&&dayIdx!==VFX.lastDay){ VFX.lastDay=dayIdx; var depth=0; try{ for(var dd=0;dd<5;dd++){ if(wxFor(S.mapObj, dayIdx-dd).state==="snow") depth++; } }catch(e){} VFX.snowDepth=depth/5; }
   /* continuous accumulation: builds DURING a storm, melts back in sun */
@@ -9217,9 +9470,9 @@ function vfxTick(now){
   var groundMat=T3.staticMats&&T3.staticMats.ground;
   if(T3.pocketGroup&&VFX.groundKey!==T3.pocketKey){ VFX.groundKey=T3.pocketKey; T3.pocketGroup.traverse(function(o){ if(o.isMesh&&o.geometry&&o.geometry.type==="PlaneGeometry"&&o.material&&o.material.map) VFX.groundMat=o.material; }); }
   if(VFX.groundMat) groundMat=VFX.groundMat;
-  if(groundMat){ groundMat.roughness=1-VFX.wet*0.62; tintMat(groundMat,"_gTint",0.26,0.16); }
-  if(T3.lotMat){ T3.lotMat.roughness=1-VFX.wet*0.4; tintMat(T3.lotMat,"_lTint",0.2,0.34); }
-  VFX.pudMat.opacity=VFX.wet*0.5;
+  if(groundMat){ groundMat.roughness=1-VFX.wet*0.78; tintMat(groundMat,"_gTint",0.34,0.16); } /* gloss floor is un-notched: full wet = roughness 0.22 + a third darker, so streets read WET at every quality level */
+  if(T3.lotMat){ T3.lotMat.roughness=1-VFX.wet*0.6; tintMat(T3.lotMat,"_lTint",0.2,0.34); }
+  VFX.pudMat.opacity=VFX.wet*0.62;
   var pudC=_vfxHor.clone(); if(ph==="night"||ph==="dusk") pudC.lerp(new THREE.Color(T3.lampHex||0xffc36b), 0.35);
   VFX.pudMat.color.copy(pudC);
   if(VFX.puddles.length&&T3.pocketKey!==VFX.pudKey){ VFX.pudKey=T3.pocketKey;
@@ -9227,7 +9480,7 @@ function vfxTick(now){
       if(smp){ pud.position.set(smp.x+smp.nx*0.8, 0.045, smp.z-smp.ny*0.8); if(VFX.pudGlints[i]) VFX.pudGlints[i].position.set(smp.x+smp.nx*0.8, 0.055, smp.z-smp.ny*0.8); } }); }
   var pudShrink=0.3+0.7*VFX.wet; /* puddles shrink as the world dries */
   VFX.puddles.forEach(function(pud){ pud.scale.set(pudShrink, 0.6*pudShrink, 1); });
-  var glintO=VFX.wet*((ph==="night")?0.5:(ph==="dusk")?0.32:(raining?0.13:0.04));
+  var glintO=VFX.wet*Math.max((ph==="night")?0.5:(ph==="dusk")?0.32:(raining?0.13:0.04), (VFX.lampGlow||0)*0.62); /* lamp glints ride the same eased lampGlow as the bulbs/pools, so puddles mirror LIT lamps whenever lamps burn */
   VFX.pudGlints.forEach(function(gl){ gl.material.color.set(T3.lampHex||0xffc36b); gl.material.opacity=glintO; });
   /* window glass streaks while wet, clean glass again once dry */
   var streakTex2=vfxGlassStreak();
@@ -9253,20 +9506,31 @@ function vfxTick(now){
       var tgt=(ph==="night"?1.3:0.8)*(0.12+0.88*on);
       u.winMat.emissiveIntensity=Math.max(tgt, u._rentGlow?1.15:0); });
     if(T3.ambWinMat) T3.ambWinMat.emissiveIntensity=(ph==="night"?1.3:0.8)*0.8*(0.25+0.75*wp); }
-  /* --- lamp halos + parked-car headlight pools: halos bloom in fog
-     and over wet streets; headlight pools smear long on wet asphalt --- */
-  var haloO=(ph==="night")?0.5:(ph==="dusk")?0.34:(raining?0.2:0);
-  haloO+=VFX.fogAmt*0.3+VFX.wet*((ph==="night"||ph==="dusk")?0.22:0.05);
-  var haloS=1.9+VFX.fogAmt*1.2+VFX.wet*0.4;
+  /* --- LAMPS LIT (weather-visibility pass): bulb emissive, ground
+     light pools and halos are driven HERE, every frame, from one eased
+     lampGlow value — they used to be written only by applyDayNight on
+     a phase change, so a session that crossed into night mid-task (or
+     a capture/restore that skipped the change) left the lamps as unlit
+     white balls with no pools, exactly as graded live. lampGlow: 1 at
+     night, strong at dusk, present in daytime rain (lamps burn in
+     storms), near-zero on a clear day. Wet ground throws the pools
+     wider and brighter in every weather. --- */
+  var lampTgt=(ph==="night")?1:(ph==="dusk")?0.78:(ph==="golden")?0.42:(raining?0.34:0.07);
+  VFX.lampGlow=(VFX.lampGlow==null?lampTgt:VFX.lampGlow+(lampTgt-(VFX.lampGlow==null?lampTgt:VFX.lampGlow))*Math.min(1,dt*2.2));
+  var haloO=Math.min(0.92, VFX.lampGlow*0.78+VFX.fogAmt*0.28);
+  var haloS=2.1+VFX.fogAmt*1.3+VFX.wet*0.5;
   if(T3.lights3d){ if(VFX.haloFor!==T3.lights3d){ VFX.haloFor=T3.lights3d;
       T3.lights3d.forEach(function(l){ if(l.userData.halo) return; var sm2=new THREE.SpriteMaterial({ map:vfxTex("glow"), color:(T3.lampHex||0xffc36b), transparent:true, opacity:0, depthWrite:false });
         var halo=new THREE.Sprite(sm2); halo.scale.set(1.9,1.9,1); halo.position.set(0,3.3,0.72); l.add(halo); l.userData.halo=halo; }); }
-    T3.lights3d.forEach(function(l){ if(l.userData.halo){ l.userData.halo.material.opacity=Math.min(0.85,haloO); l.userData.halo.scale.set(haloS,haloS,1); } }); }
+    T3.lights3d.forEach(function(l){
+      if(l.userData.bulbMat){ l.userData.bulbMat.emissive.set(T3.lampHex||0xffc36b); l.userData.bulbMat.emissiveIntensity=0.25+2.1*VFX.lampGlow; }
+      if(l.userData.discMat){ l.userData.discMat.color.set(T3.lampHex||0xffc36b); l.userData.discMat.opacity=0.52*VFX.lampGlow*(0.65+0.55*VFX.wet); }
+      if(l.userData.halo){ l.userData.halo.material.opacity=haloO; l.userData.halo.scale.set(haloS,haloS,1); } }); }
   if(T3.cars){ if(VFX.carGlowFor!==T3.cars){ VFX.carGlowFor=T3.cars;
       T3.cars.forEach(function(car){ if(car.userData.glow) return; var sm3=new THREE.SpriteMaterial({ map:vfxTex("glow"), color:0xffe9b0, transparent:true, opacity:0, depthWrite:false });
         var gl=new THREE.Sprite(sm3); gl.scale.set(2.4,1.1,1); gl.position.set(0,0.32,1.35); car.add(gl); car.userData.glow=gl;
         var cap=new THREE.Mesh(new THREE.BoxGeometry(0.98,0.07,0.76), VFX.snowCapMat); cap.position.set(-0.06,1.1,0); cap.renderOrder=2; car.add(cap); car.userData.cap=cap; }); }
-    var carO=((ph==="night"||ph==="dusk")?0.4:(raining?0.22:0))*(1+VFX.wet*0.6);
+    var carO=(VFX.lampGlow*0.5)*(1+VFX.wet*0.6);
     T3.cars.forEach(function(car){ if(car.userData.glow){ car.userData.glow.material.opacity=carO; car.userData.glow.scale.set(2.4*(1+VFX.wet*0.7), 1.1, 1); } }); }
 }
 requestAnimationFrame(vfxTick);
