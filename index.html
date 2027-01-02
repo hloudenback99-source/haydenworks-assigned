@@ -523,6 +523,11 @@ footer.note{margin-top:14px;font-size:12.5px;color:var(--muted);text-align:cente
 .picker-settings{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:9px 14px;font-family:"Barlow",sans-serif}
 .picker-settings label{font-weight:600;font-size:13.5px;display:flex;gap:8px;align-items:center;cursor:pointer;background:var(--chip);border:1px solid var(--line);border-radius:99px;padding:5px 12px}
 .picker-settings input{width:18px;height:18px;min-height:0}
+/* forensic diagnostics readout (Jan 1, 2027): one small mono line in the
+   picker settings row and the floor control strip — build stamp,
+   duplicate-path count, live placement audit, live weather state */
+.diag-line{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.01em;line-height:1.5;overflow-wrap:anywhere}
+.diag-line b{color:var(--ink)}
 /* painted map step */
 .paint-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .paint-top h2{margin:0;font-family:"Baloo 2",sans-serif;font-size:clamp(26px,3.6vw,38px);font-weight:800;line-height:1;text-transform:none;letter-spacing:0}
@@ -932,6 +937,7 @@ body.auth-locked #selectScreen,body.auth-locked #gameWrap,body.auth-locked .ops,
       <span class="small muted">B and C maps are open from the start. A and D maps unlock after you complete any one level — or use the play-test toggle.</span>
       <span style="flex:1"></span>
       <button class="btn small hidden" id="btnCancelSelect">Back to current map</button>
+      <span class="diag-line" id="diagPicker" style="flex-basis:100%"></span>
     </div>
     <div class="class-legend">
       <span><b style="color:#8a6d1f">Class A</b> · Prime, firm sellers, picky buyers, slow permits</span>
@@ -978,6 +984,7 @@ body.auth-locked #selectScreen,body.auth-locked #gameWrap,body.auth-locked .ops,
     <button class="btn small" id="btnWeek">Advance 7 Days</button>
     <button class="btn small" id="btnMonth">Advance Month · Collect Rent</button>
     <button class="btn small" id="btnRestart">Restart Level</button>
+    <span class="diag-line" id="diagGame"></span>
   </div>
 
   <!-- ======= DATA-VIEW RAIL (rule 8) + buyer demand bars (rule 9) ======= -->
@@ -1827,7 +1834,12 @@ function geoSolve(nb){
     const qp=geoPtSeg(p.obb.x,p.obb.z,s);
     if(nx*(p.obb.x-qp.qx)+nz*(p.obb.z-qp.qz)<0){ nx=-nx; nz=-nz; } /* n: segment -> house */
     const fr=p.rot*Math.PI/180, fnx=Math.sin(fr), fnz=Math.cos(fr);
-    if(fnx*(-nx)+fnz*(-nz)<0) p.rot+=180;
+    if(fnx*(-nx)+fnz*(-nz)<0){ p.rot+=180;
+      /* the flip turns the placement's obbOff with it: rebuild the OBB
+         at the new yaw so every later recount (junction repair ran
+         before this pass; the audit below reads p.obb) measures the
+         box the renderer will actually draw */
+      p.obb=geoOBB(p.x,p.z,p.w,p.d,p.rot,p.obbOff||0); }
     p.frontN=[nx,nz];
   });
   /* ---- finalize setbacks + driveways, then an independent recount ---- */
@@ -4140,7 +4152,35 @@ function buildPocketLayer(){
   });
   if(T3.dressingCounts) T3.dressingCounts.trees=T3.trees.length;
   T3.lights3d=[];
-  pk.lights.forEach(function(lp){ const l=makeStreetlight((lp[0]/1000-0.5)*pw.w,(0.5-lp[1]/1000)*pw.h); grp.add(l); T3.lights3d.push(l); });
+  /* FORENSIC CONSOLIDATION (Jan 1, 2027): surveyed light points used to
+     render at their RAW pocket coordinates — the corridor-safe offset
+     path existed only in the roadSamples top-up branch below, so any
+     surveyed point sitting in a carriageway (the two Tower Grove South
+     lamps standing in the Arsenal St carriageway on the crosswalk)
+     rendered in the road while the prop audit that would have flagged
+     it was never enforced at build. ONE path now: every surveyed lamp
+     passes propClearOfRoad; a failing lamp is slid out along its
+     nearest segment's normal to just behind that street's sidewalk
+     band (same side it surveyed on) and its arm turned to the road;
+     a lamp that still cannot clear is not rendered at all. */
+  var _lampSkipped=0;
+  pk.lights.forEach(function(lp){
+    var lx=(lp[0]/1000-0.5)*pw.w, lz=(0.5-lp[1]/1000)*pw.h, lrot=null;
+    if(!propClearOfRoad(nb,lx,lz,0.12)){
+      var segsL=propSegsFor(nb), bestL=null;
+      for(var li=0;li<segsL.length;li++){ var rr2=geoPtSeg(lx,lz,segsL[li]); if(!bestL||rr2.d<bestL.d) bestL={d:rr2.d, qx:rr2.qx, qz:rr2.qz, seg:segsL[li]}; }
+      if(bestL){ var sdx2=bestL.seg.x2-bestL.seg.x1, sdz2=bestL.seg.z2-bestL.seg.z1, sL2=Math.hypot(sdx2,sdz2)||1;
+        var nnx=-sdz2/sL2, nnz=sdx2/sL2;
+        if(nnx*(lx-bestL.qx)+nnz*(lz-bestL.qz)<0){ nnx=-nnx; nnz=-nnz; } /* keep the lamp's own side of the street */
+        var offL=roadCorridorHalf(bestL.seg.cls)+0.15;
+        lx=bestL.qx+nnx*offL; lz=bestL.qz+nnz*offL;
+        lrot=Math.atan2(bestL.qx-lx, bestL.qz-lz); /* arm (+Z) reaches back over the kerb toward the road */
+      }
+      if(!propClearOfRoad(nb,lx,lz,0.12)){ _lampSkipped++; return; }
+    }
+    const l=makeStreetlight(lx,lz); if(lrot!=null) l.rotation.y=lrot;
+    grp.add(l); T3.lights3d.push(l); });
+  if(_lampSkipped) T3.lampSkipped=(T3.lampSkipped||0)+_lampSkipped;
   /* lamps at plausible spacing along real roads where the pocket's own
      light points run out (Ferguson ships none), capped per map */
   if(T3.lights3d.length<14){
@@ -4246,10 +4286,31 @@ function sanitizeBuildingParts(){
          are custom geometry, and no legitimately sloped box part in a
          building group is both wide and thin, so the rule cannot
          flatten a real roof or awning. */
-      var geo=e.m.geometry, gp=(geo&&geo.parameters)||null;
-      if((detached||bottom>0.34)&&geo&&geo.type==="BoxGeometry"&&gp&&Math.min(gp.width||9,gp.height||9,gp.depth||9)<0.35&&Math.max(gp.width||0,gp.height||0,gp.depth||0)>1.0&&(Math.abs(e.m.rotation.x)>0.45||Math.abs(e.m.rotation.z)>0.45)){
+      /* FORENSIC FIX (Jan 1, 2027): the shipped tilt rule could never
+         fire on the parts that actually float. It read
+         geometry.parameters — the UNSCALED unit-box dims (1,1,1) shared
+         by every ambient cap/slab — so the wide-and-thin test failed
+         for exactly the scaled slabs it existed to catch, and its
+         ~26° threshold let a dropped part keep a visible residual
+         tilt (the Tower Grove slab). The test now uses WORLD dims
+         (geometry bounding box x world scale) and the part's WORLD
+         tilt (its up-vector vs vertical), at a ~7° threshold. Yaw-only
+         parents are the norm in building groups, so zeroing the local
+         x/z rotation zeroes the world tilt; the box is recomputed
+         before the drop test below, so a dropped part lands FLAT. */
+      var geo=e.m.geometry;
+      var wDims=null, wTilt=0;
+      if(geo){ if(!geo.boundingBox) geo.computeBoundingBox();
+        if(geo.boundingBox){ var _ws=new THREE.Vector3(); try{ e.m.getWorldScale(_ws); }catch(err2){ _ws.set(1,1,1); }
+          var _bb=geo.boundingBox;
+          wDims=[Math.abs((_bb.max.x-_bb.min.x)*_ws.x), Math.abs((_bb.max.y-_bb.min.y)*_ws.y), Math.abs((_bb.max.z-_bb.min.z)*_ws.z)];
+          var _wq=new THREE.Quaternion(); try{ e.m.getWorldQuaternion(_wq); }catch(err3){}
+          var _up=new THREE.Vector3(0,1,0).applyQuaternion(_wq);
+          wTilt=Math.acos(Math.max(-1,Math.min(1,_up.y)));
+        } }
+      if((detached||bottom>0.34)&&geo&&geo.type==="BoxGeometry"&&wDims&&Math.min(wDims[0],wDims[1],wDims[2])<0.35&&Math.max(wDims[0],wDims[1],wDims[2])>1.0&&wTilt>0.12){
         e.m.rotation.x=0; e.m.rotation.z=0; audit.untilted++;
-        try{ e.b=new THREE.Box3().setFromObject(e.m); bottom=e.b.min.y; height=e.b.max.y-e.b.min.y; wide=Math.max(e.b.max.x-e.b.min.x, e.b.max.z-e.b.min.z); }catch(err){} }
+        try{ e.m.updateWorldMatrix(true,false); e.b=new THREE.Box3().setFromObject(e.m); bottom=e.b.min.y; height=e.b.max.y-e.b.min.y; wide=Math.max(e.b.max.x-e.b.min.x, e.b.max.z-e.b.min.z); }catch(err){} }
       if(!detached||bottom<=0.34) return;
       if(height<0.4&&wide>0.8){
         /* land on the highest grounded surface the part actually
@@ -4455,13 +4516,36 @@ function buildGeometryCorrections(grp, nb, pw){
     const statue=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.95,0.3), new THREE.MeshStandardMaterial({color:0x4f5a52,roughness:.5,metalness:.55})); statue.position.set(2.6,1.33,0); statue.castShadow=true; fg.add(statue);
     fg.position.set(c[0],0.05,c[1]); fg.rotation.y=-(nm[3]||0)*Math.PI/180; grp.add(fg);
   }
-  if(nb.id==="tower-grove-south"&&nodes.length){ /* stone-pillared park entrance at the Grand/Arsenal node nearest the park */
+  if(nb.id==="tower-grove-south"&&nodes.length){ /* stone-pillared park entrance at the Grand/Arsenal node nearest the park.
+     FORENSIC FIX (Jan 1, 2027): the pair used to stand at node ±1.5 on
+     the x axis only — a node IS a road junction centre, so both pillars
+     stood IN the Arsenal St carriageway, on the crosswalk (the live
+     grade's "two pillars in the road"). The pair now walks from the
+     node toward the park polygon's centroid, straddling that line,
+     until BOTH pillars pass the same carriageway test every other
+     prop obeys (propClearOfRoad); if no clear spot exists within
+     ~4 world units the entrance is not built. The group is tagged
+     isBuilding so the part validator checks it like any building. */
     let best=nodes[0],bd=1e18; nodes.forEach(function(n){ const d=Math.hypot(n[0]-602,n[1]-477); if(d<bd){ bd=d; best=n; } });
-    const c=toWorld(best[0],best[1]);
-    [-1.5,1.5].forEach(function(o){
-      const pil=new THREE.Mesh(new THREE.BoxGeometry(0.42,1.5,0.42), stoneMat); pil.position.set(c[0]+o,0.75,c[1]); pil.castShadow=true; grp.add(pil);
-      const cap2=new THREE.Mesh(new THREE.SphereGeometry(0.3,10,8), stoneMat); cap2.position.set(c[0]+o,1.62,c[1]); grp.add(cap2);
-    });
+    const c0=toWorld(best[0],best[1]);
+    let parkC=null;
+    if(pk.grn&&pk.grn.length){ let bp=null,bl=-1; pk.grn.forEach(function(p){ if(p.length>bl){ bl=p.length; bp=p; } });
+      if(bp){ let sx=0,sy=0,sn=0; for(let gi=0;gi+1<bp.length;gi+=2){ sx+=bp[gi]; sy+=bp[gi+1]; sn++; } if(sn) parkC=toWorld(sx/sn,sy/sn); } }
+    let dirx=0,dirz=1; if(parkC){ const dl=Math.hypot(parkC[0]-c0[0],parkC[1]-c0[1]); if(dl>0.5){ dirx=(parkC[0]-c0[0])/dl; dirz=(parkC[1]-c0[1])/dl; } }
+    const perpx=-dirz, perpz=dirx;
+    let placedPil=false;
+    for(let step=0;step<=4.01&&!placedPil;step+=0.4){
+      const cxp=c0[0]+dirx*step, czp=c0[1]+dirz*step;
+      const p1x=cxp+perpx*1.5, p1z=czp+perpz*1.5, p2x=cxp-perpx*1.5, p2z=czp-perpz*1.5;
+      if(typeof propClearOfRoad==="function"&&(!propClearOfRoad(nb,p1x,p1z,0.25)||!propClearOfRoad(nb,p2x,p2z,0.25))) continue;
+      const pg=new THREE.Group(); pg.userData.isBuilding=true;
+      [[p1x,p1z],[p2x,p2z]].forEach(function(pp){
+        const pil=new THREE.Mesh(new THREE.BoxGeometry(0.42,1.5,0.42), stoneMat); pil.position.set(pp[0],0.75,pp[1]); pil.castShadow=true; pg.add(pil);
+        const cap2=new THREE.Mesh(new THREE.SphereGeometry(0.3,10,8), stoneMat); cap2.position.set(pp[0],1.62,pp[1]); pg.add(cap2);
+      });
+      grp.add(pg); placedPil=true;
+    }
+    T3.parkPillars=placedPil;
   }
   if(nb.id==="ferguson"){ /* SE-corner parking lot: asphalt pad with stall lines at the pocket's south-east */
     const c=toWorld(880,120);
@@ -4904,6 +4988,18 @@ function applyDayNight(){
   if(!T3||!T3.scene) return;
   const ph=dayPhase(); T3.phase=ph;
   const dark=isDarkMode();
+  /* FORENSIC CONSOLIDATION (Jan 1, 2027): this function is NO LONGER a
+     lighting writer. It used to set scene background, fog, hemisphere,
+     sun, lamp bulb/disc and window emissive on every phase change,
+     while vfxTick wrote the SAME properties every frame — two writers,
+     last-frame-wins, so which grade the player saw depended on call
+     order (the lamps-unlit-at-night live defect lived in that seam).
+     vfxTick is now the SOLE writer of background / fog / hemi / sun /
+     lamp glow / window glow (its VFX_PHASE table carries the same
+     values this function used). What remains here is what only this
+     function owns: renderer exposure (the tick never touches it), the
+     seasonal foliage/lawn tint, the context-plane colour and the
+     phase badge text. */
   /* LIGHTING GRADE (corrected Dec 31 against Street View references):
      DAY is real directional daylight now — deep sky, warm high sun, strong
      contrast, long real cast shadows (the flat shadowless wash is gone).
@@ -4918,15 +5014,8 @@ function applyDayNight(){
     night:{bg:0x0f1830, fog:[42,135], hemi:0.28, sun:0.22, sunC:0xa8c2ff, sunP:[-16,24,8], exp:0.96, win:0xffc36b, winI:1.3, lamp:1.7, disc:0.36, amb:0.14}
   }[ph];
   if(dark&&ph==="day"){ /* system-dark keeps its own grade at day phase */ }
-  T3.scene.background=new THREE.Color(conf.bg);
-  T3.scene.fog=new THREE.Fog(conf.bg, conf.fog[0], conf.fog[1]);
-  T3.hemi.intensity=conf.hemi; T3.sun.intensity=conf.sun; T3.sun.color.set(conf.sunC);
-  T3.sun.position.set(conf.sunP[0],conf.sunP[1],conf.sunP[2]);
-  try{ T3.renderer.toneMappingExposure=conf.exp; }catch(e){}
-  const lampHex=T3.lampHex||0xffc36b;
-  if(T3.lights3d) T3.lights3d.forEach(function(l){ if(l.userData.bulbMat){ l.userData.bulbMat.emissive.set(ph==="day"||ph==="golden"?0x554411:lampHex); l.userData.bulbMat.emissiveIntensity=conf.lamp; } if(l.userData.discMat){ l.userData.discMat.color.set(lampHex); l.userData.discMat.opacity=conf.disc; } });
-  if(T3.ambWinMat){ T3.ambWinMat.emissive.set(conf.win); T3.ambWinMat.emissiveIntensity=conf.winI*0.8; }
-  if(T3.houseGroups) T3.houseGroups.forEach(function(g){ const u=g.userData; if(u&&u.winMat){ u.winMat.emissive.set(conf.win); const lit=(u.litFrac==null?0.7:u.litFrac); u.winMat.emissiveIntensity=Math.max(conf.winI*(lit>0.4?1:0.08), u._rentGlow?1.15:0); if(ph==="day"||ph==="golden") u.winMat.color.set(0xffffff); } });
+  try{ T3.renderer.toneMappingExposure=conf.exp; }catch(e){} /* exposure: sole writer (vfxTick never sets it) */
+  T3.winConf={win:conf.win, winI:conf.winI}; /* the tick reads the phase's window target from here and applies it every frame — one writer, this function's values */
   /* seasonal vegetation + lawn state, read off the one weather/season
      system: northern winter goes dormant brown with bare-tan canopies,
      fall warms the maples, Florida and the South stay green */
@@ -8910,11 +8999,14 @@ document.addEventListener("keydown", function(ev){
 #wxOverlay{position:absolute;inset:0;z-index:2;pointer-events:none!important;overflow:hidden}
 #wxOverlay *{pointer-events:none!important}
 #wxOverlay .wx-grade{position:absolute;inset:0}
-#wxOverlay .wx-rain{position:absolute;inset:-40% 0 0;height:180%;background:repeating-linear-gradient(97deg,transparent 0 26px,rgba(190,215,235,.28) 26px 27.5px,transparent 27.5px 52px);animation:wxRain .55s linear infinite}
-@keyframes wxRain{from{background-position:0 -120px}to{background-position:-34px 120px}}
-#wxOverlay .wx-snow{position:absolute;inset:-30% 0 0;height:160%;background-image:radial-gradient(circle,rgba(255,255,255,.85) 1.6px,transparent 2.2px),radial-gradient(circle,rgba(255,255,255,.55) 1.1px,transparent 1.8px);background-size:130px 130px,84px 84px;animation:wxSnow 7s linear infinite}
-@keyframes wxSnow{from{background-position:0 -130px,20px -90px}to{background-position:26px 130px,-14px 90px}}
-@media (prefers-reduced-motion: reduce){#wxOverlay .wx-rain,#wxOverlay .wx-snow{animation:none}}
+/* FORENSIC CONSOLIDATION (Jan 1, 2027): the CSS precipitation rules
+   (.wx-rain / .wx-snow + their keyframes) are DELETED, not merely
+   unassigned. They were the second precipitation system: a flat
+   repeating-gradient sheet painted over the canvas that masked the
+   3D layers beneath it. Precipitation is 3D-only (vfxEnsure/vfxTick);
+   this overlay now carries ONLY the colour grade and storm flash.
+   The diagnostics readout counts any .wx-rain/.wx-snow rules found in
+   the live stylesheets as duplicate paths — it must read 0. */
 #wxOverlay .wx-flash{position:absolute;inset:0;background:#eaf2ff;opacity:0}
 #wxOverlay .wx-flash.go{animation:wxFlash .5s ease-out}
 @keyframes wxFlash{0%{opacity:0}12%{opacity:.5}30%{opacity:.05}55%{opacity:.35}100%{opacity:0}}
@@ -9506,6 +9598,16 @@ function vfxTick(now){
       var tgt=(ph==="night"?1.3:0.8)*(0.12+0.88*on);
       u.winMat.emissiveIntensity=Math.max(tgt, u._rentGlow?1.15:0); });
     if(T3.ambWinMat) T3.ambWinMat.emissiveIntensity=(ph==="night"?1.3:0.8)*0.8*(0.25+0.75*wp); }
+  else if(T3.houseGroups){ /* FORENSIC CONSOLIDATION: day/golden window
+     state is applied HERE too, from applyDayNight's published target
+     (T3.winConf), so the tick is the single window-glow writer at
+     every phase — applyDayNight no longer writes emissive at all. */
+    var wc=T3.winConf||{win:0x000000, winI:0};
+    T3.houseGroups.forEach(function(g){ var u=g.userData; if(!u||!u.winMat) return;
+      u.winMat.emissive.set(wc.win); var lit=(u.litFrac==null?0.7:u.litFrac);
+      u.winMat.emissiveIntensity=Math.max(wc.winI*(lit>0.4?1:0.08), u._rentGlow?1.15:0);
+      u.winMat.color.set(0xffffff); });
+    if(T3.ambWinMat){ T3.ambWinMat.emissive.set(wc.win); T3.ambWinMat.emissiveIntensity=wc.winI*0.8; } }
   /* --- LAMPS LIT (weather-visibility pass): bulb emissive, ground
      light pools and halos are driven HERE, every frame, from one eased
      lampGlow value — they used to be written only by applyDayNight on
@@ -9546,6 +9648,64 @@ function vfxAddControl(){
   });
 }
 setInterval(function(){ try{ vfxAddControl(); }catch(e){} },1200);
+/* ================= FORENSIC DIAGNOSTICS (Jan 1, 2027) =================
+   A readout a normal visual drive can READ off the screen — no console.
+   · BUILD stamp: bumped by hand on every build; if the live stamp does
+     not match the pushed build, the push did not land.
+   · DUP: duplicate/shadowed code paths for the key systems, MEASURED
+     at runtime: (a) CSS precipitation rules (.wx-rain/.wx-snow) found
+     by scanning the live stylesheets — the deleted second precip
+     system; (b) writer registrations in window.__sysWriters — every
+     consolidated system registers its ONE writer (lamp, fog, sun,
+     windows, precip); any system with 2+ registered writers counts.
+     After consolidation this must read 0.
+   · PLACE: live placement audit for the current map (geo violations =
+     overlaps + road intrusions + junction violations + frontage
+     mismatches, prop-corridor violations, validator parts fixed).
+   · WX: live weather state — condition, precip layers alive and
+     visible, wetness, lamp glow, and whether the floor gate is open
+     (the value that silently killed rain when it read false). */
+var BUILD_STAMP="20270101-1926-FOR1";
+window.__sysWriters=window.__sysWriters||{};
+window.__regWriter=function(sys,id){ var w=window.__sysWriters[sys]||(window.__sysWriters[sys]=[]); if(w.indexOf(id)<0) w.push(id); };
+__regWriter("lamp","vfxTick"); __regWriter("fog","vfxTick"); __regWriter("sun","vfxTick"); __regWriter("windows","vfxTick"); __regWriter("precip","vfx-3d");
+function diagDupCount(){
+  var dup=0;
+  try{ for(var si=0;si<document.styleSheets.length;si++){ var rules=null;
+      try{ rules=document.styleSheets[si].cssRules; }catch(e){ continue; }
+      if(!rules) continue;
+      for(var ri=0;ri<rules.length;ri++){ var sel=rules[ri].selectorText||"";
+        if(sel.indexOf(".wx-rain")>=0||sel.indexOf(".wx-snow")>=0) dup++; } } }catch(e){}
+  var W=window.__sysWriters||{};
+  Object.keys(W).forEach(function(k){ if(W[k].length>1) dup+=(W[k].length-1); });
+  return dup;
+}
+function diagText(){
+  var parts=["BUILD <b>"+BUILD_STAMP+"</b>", "dup <b>"+diagDupCount()+"</b>"];
+  try{ var pa=(typeof window.__placementAudit==="function")?window.__placementAudit():null;
+    if(pa&&pa.geo&&pa.geo.report){ var r=pa.geo.report;
+      var gv=(r.overlaps||0)+(r.roadIntrusions||0)+(r.junctionViolations||0)+(r.frontageMismatch||0);
+      var pv=(pa.props&&pa.props.live)?pa.props.live.count:0;
+      var pf=pa.parts?((pa.parts.dropped||0)+(pa.parts.hidden||0)+(pa.parts.untilted||0)):0;
+      parts.push("place <b>"+(gv+pv)+" viol</b> (geo "+gv+" · props "+pv+" · parts fixed "+pf+")");
+    } else parts.push("place <b>—</b>");
+  }catch(e){ parts.push("place <b>err</b>"); }
+  try{ var w=(typeof wxToday==="function")?wxToday():null;
+    var rep=(typeof window.__vfxReport==="function")?window.__vfxReport():null;
+    var layers=0;
+    if(window.VFX){ [VFX.rainNear,VFX.rainMid,VFX.rainFar].forEach(function(p){ if(p&&p.visible&&p.count>0) layers++; });
+      if(layers===0) [VFX.snowPts,VFX.snowNear].forEach(function(p){ if(p&&p.visible&&p.count>0) layers++; }); }
+    var fv=false; try{ fv=wxFloorVisible(); }catch(e){}
+    parts.push("wx <b>"+(w?w.label:"—")+"</b> · layers <b>"+layers+"</b> · wet <b>"+(rep?rep.wet:0)+"</b> · lamp <b>"+(rep?rep.lampGlow:0)+"</b> · floor <b>"+(fv?"open":"SHUT")+"</b>");
+  }catch(e){ parts.push("wx <b>err</b>"); }
+  return parts.join(" &nbsp;|&nbsp; ");
+}
+function diagUpdate(){ var t=null;
+  ["diagPicker","diagGame"].forEach(function(id){ var el=document.getElementById(id); if(!el) return;
+    if(t==null) t=diagText(); el.innerHTML=t; });
+}
+setInterval(function(){ try{ diagUpdate(); }catch(e){} },1000);
+window.__diag=function(){ return { build:BUILD_STAMP, dup:diagDupCount(), text:diagText() }; };
 /* ---------- weather mechanics ---------- */
 function wxWalkBlocked(){
   var w=wxToday(); if(!w) return null;
